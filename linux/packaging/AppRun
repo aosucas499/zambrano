@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -e
+HERE="$(dirname "$(readlink -f "${0}")")"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb;wayland}"
+exec "${HERE}/usr/bin/cuaderno-zambrano" "$@"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cuaderno de Zambrano
+GenericName=Planificador y Evaluación Docente
+Comment=Diario escolar, alumnado, conducta y evaluación LOMLOE compatible con Android
+Exec=cuaderno-zambrano %f
+Icon=cuaderno-zambrano
+Terminal=false
+Categories=Education;Office;
+MimeType=application/json;
+StartupWMClass=Cuaderno de Zambrano

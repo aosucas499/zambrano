@@ -1,0 +1,828 @@
+from __future__ import annotations
+
+import json
+from typing import Callable, Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..database import DatabaseManager
+from ..models import ActividadEvaluacion, Alumno, CriterioEvaluacion, DiarioClase, HorarioSlot, NotaEvaluacion
+
+
+class EditClaseDialog(QDialog):
+    def __init__(self, clase: DiarioClase, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Editar sesión — {clase.hora}")
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+
+        lbl_info = QLabel(f"<b>{clase.grupo}</b> &nbsp;•&nbsp; {clase.fechaVisible}")
+        lbl_info.setStyleSheet("color: #1565C0; font-size: 14px;")
+        layout.addWidget(lbl_info)
+
+        form = QFormLayout()
+        self.txt_actividad = QTextEdit()
+        self.txt_actividad.setPlainText(clase.actividad)
+        self.txt_actividad.setPlaceholderText("Describe los contenidos o tareas planificadas...")
+        self.txt_actividad.setMinimumHeight(110)
+
+        self.txt_observaciones = QTextEdit()
+        self.txt_observaciones.setPlainText(clase.observaciones)
+        self.txt_observaciones.setPlaceholderText("Deberes, incidencias, material necesario...")
+        self.txt_observaciones.setMinimumHeight(85)
+
+        form.addRow("Actividad:", self.txt_actividad)
+        form.addRow("Observaciones / Tareas:", self.txt_observaciones)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def get_values(self) -> tuple[str, str]:
+        return self.txt_actividad.toPlainText(), self.txt_observaciones.toPlainText()
+
+
+class EditHorarioSlotDialog(QDialog):
+    def __init__(self, slot: HorarioSlot, es_nuevo: bool = False, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.slot = slot
+        self.es_nuevo = es_nuevo
+        self.eliminar_solicitado = False
+        self.setWindowTitle("Añadir tramo horario" if es_nuevo else "Editar tramo horario")
+        self.setMinimumWidth(420)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.cmb_dia = QComboBox()
+        for num, nombre in [(1, "Lunes"), (2, "Martes"), (3, "Miércoles"), (4, "Jueves"), (5, "Viernes")]:
+            self.cmb_dia.addItem(nombre, num)
+        idx = self.cmb_dia.findData(slot.diaSemana)
+        if idx >= 0:
+            self.cmb_dia.setCurrentIndex(idx)
+
+        self.txt_inicio = QLineEdit(slot.horaInicio)
+        self.txt_inicio.setPlaceholderText("09:00")
+        self.txt_fin = QLineEdit(slot.horaFin)
+        self.txt_fin.setPlaceholderText("10:00")
+        self.txt_grupo = QLineEdit(slot.grupo)
+        self.txt_grupo.setPlaceholderText("Ej: 3ºA, 5ºB")
+        self.txt_asignatura = QLineEdit(slot.asignatura)
+        self.txt_asignatura.setPlaceholderText("Ej: Matemáticas, Lengua")
+        self.txt_aula = QLineEdit(slot.aula)
+        self.txt_aula.setPlaceholderText("Ej: Aula 102")
+
+        form.addRow("Día de la semana:", self.cmb_dia)
+        form.addRow("Hora inicio (HH:MM):", self.txt_inicio)
+        form.addRow("Hora fin (HH:MM):", self.txt_fin)
+        form.addRow("Grupo / Unidad:", self.txt_grupo)
+        form.addRow("Asignatura / Área:", self.txt_asignatura)
+        form.addRow("Aula:", self.txt_aula)
+        layout.addLayout(form)
+
+        row_btns = QHBoxLayout()
+        if not es_nuevo:
+            btn_del = QPushButton("Eliminar tramo")
+            btn_del.setProperty("class", "dangerBtn")
+            btn_del.clicked.connect(self._on_delete)
+            row_btns.addWidget(btn_del)
+        row_btns.addStretch()
+
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.clicked.connect(self.reject)
+        btn_save = QPushButton("Guardar")
+        btn_save.setProperty("class", "primaryBtn")
+        btn_save.clicked.connect(self._on_save)
+        row_btns.addWidget(btn_cancel)
+        row_btns.addWidget(btn_save)
+        layout.addLayout(row_btns)
+
+    def _on_delete(self):
+        self.eliminar_solicitado = True
+        self.accept()
+
+    def _on_save(self):
+        if not self.txt_inicio.text().strip():
+            QMessageBox.warning(self, "Validación", "Introduce al menos la hora de inicio.")
+            return
+        self.accept()
+
+    def get_slot(self) -> HorarioSlot:
+        return HorarioSlot(
+            id=self.slot.id,
+            docente=self.slot.docente,
+            diaSemana=int(self.cmb_dia.currentData()),
+            horaInicio=self.txt_inicio.text().strip(),
+            horaFin=self.txt_fin.text().strip(),
+            grupo=self.txt_grupo.text().strip(),
+            asignatura=self.txt_asignatura.text().strip(),
+            aula=self.txt_aula.text().strip(),
+            colorHex=self.slot.colorHex,
+        )
+
+
+class AjustesHorarioDialog(QDialog):
+    def __init__(
+        self,
+        db: DatabaseManager,
+        docente_activo: str,
+        on_changed: Callable[[str], None],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.docente_activo = docente_activo
+        self.on_changed = on_changed
+        self.setWindowTitle("Ajustes de Horario y Docente")
+        self.setMinimumSize(640, 560)
+
+        layout = QVBoxLayout(self)
+
+        lbl_doc = QLabel("<b>Docente seleccionado (FET / Horario):</b>")
+        layout.addWidget(lbl_doc)
+
+        row_doc = QHBoxLayout()
+        self.cmb_docente = QComboBox()
+        self.cmb_docente.setEditable(True)
+        row_doc.addWidget(self.cmb_docente, 1)
+        btn_aplicar_doc = QPushButton("Cambiar docente")
+        btn_aplicar_doc.setProperty("class", "primaryBtn")
+        btn_aplicar_doc.clicked.connect(self._cambiar_docente)
+        row_doc.addWidget(btn_aplicar_doc)
+        layout.addLayout(row_doc)
+
+        self.tabs = QTabWidget()
+        self.day_lists: dict[int, QWidget] = {}
+        self.day_layouts: dict[int, QVBoxLayout] = {}
+        for dia_num, nombre in [(1, "Lun"), (2, "Mar"), (3, "Mié"), (4, "Jue"), (5, "Vie")]:
+            page = QWidget()
+            v = QVBoxLayout(page)
+            top_row = QHBoxLayout()
+            lbl = QLabel(f"<b>Tramos de {nombre}</b>")
+            btn_add = QPushButton("+ Añadir clase")
+            btn_add.setProperty("class", "outlinedBtn")
+            btn_add.clicked.connect(lambda _=False, d=dia_num: self._nuevo_slot(d))
+            top_row.addWidget(lbl)
+            top_row.addStretch()
+            top_row.addWidget(btn_add)
+            v.addLayout(top_row)
+
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            container = QWidget()
+            c_lay = QVBoxLayout(container)
+            c_lay.setAlignment(Qt.AlignmentFlag.AlignTop)
+            scroll.setWidget(container)
+            v.addWidget(scroll, 1)
+
+            self.day_layouts[dia_num] = c_lay
+            self.tabs.addTab(page, nombre)
+
+        layout.addWidget(self.tabs, 1)
+
+        btn_close = QPushButton("Cerrar")
+        btn_close.setProperty("class", "primaryBtn")
+        btn_close.clicked.connect(self.accept)
+        row_end = QHBoxLayout()
+        row_end.addStretch()
+        row_end.addWidget(btn_close)
+        layout.addLayout(row_end)
+
+        self._recargar()
+
+    def _recargar(self):
+        self.cmb_docente.blockSignals(True)
+        self.cmb_docente.clear()
+        docentes = self.db.get_todos_docentes()
+        if self.docente_activo and self.docente_activo not in docentes:
+            docentes.insert(0, self.docente_activo)
+        for d in docentes:
+            self.cmb_docente.addItem(d)
+        self.cmb_docente.setCurrentText(self.docente_activo)
+        self.cmb_docente.blockSignals(False)
+
+        slots = self.db.get_slots_por_docente(self.docente_activo)
+        for dia_num, lay in self.day_layouts.items():
+            while lay.count():
+                item = lay.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+            slots_dia = [s for s in slots if s.diaSemana == dia_num]
+            if not slots_dia:
+                lbl = QLabel("No hay tramos programados para este día. Pulsa '+ Añadir clase'.")
+                lbl.setStyleSheet("color: #64748B; padding: 12px;")
+                lay.addWidget(lbl)
+            else:
+                for slot in slots_dia:
+                    card = QFrame()
+                    card.setProperty("class", "card")
+                    h = QHBoxLayout(card)
+                    h.setContentsMargins(12, 10, 12, 10)
+                    info = QVBoxLayout()
+                    t1 = QLabel(f"<span style='color:#1565C0; font-weight:700;'>{slot.horaInicio} - {slot.horaFin}</span>")
+                    t2 = QLabel(f"<b>{slot.grupo}</b> • {slot.asignatura}")
+                    info.addWidget(t1)
+                    info.addWidget(t2)
+                    if slot.aula.strip():
+                        t3 = QLabel(f"Aula: {slot.aula}")
+                        t3.setStyleSheet("color:#64748B; font-size:11px;")
+                        info.addWidget(t3)
+                    h.addLayout(info, 1)
+
+                    btn_edit = QPushButton("Editar")
+                    btn_edit.clicked.connect(lambda _=False, s=slot: self._editar_slot(s))
+                    btn_del = QPushButton("Borrar")
+                    btn_del.setProperty("class", "dangerBtn")
+                    btn_del.clicked.connect(lambda _=False, s=slot: self._eliminar_slot(s))
+                    h.addWidget(btn_edit)
+                    h.addWidget(btn_del)
+                    lay.addWidget(card)
+
+    def _cambiar_docente(self):
+        nuevo = self.cmb_docente.currentText().strip()
+        if not nuevo:
+            return
+        self.docente_activo = nuevo
+        self.db.set_docente_activo(nuevo)
+        self._recargar()
+        self.on_changed(f"Docente cambiado a {nuevo}")
+
+    def _nuevo_slot(self, dia_num: int):
+        nuevo = HorarioSlot(
+            docente=self.docente_activo,
+            diaSemana=dia_num,
+            horaInicio="09:00",
+            horaFin="10:00",
+        )
+        dlg = EditHorarioSlotDialog(nuevo, es_nuevo=True, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.db.guardar_slot(dlg.get_slot())
+            self._recargar()
+            self.on_changed("Tramo horario guardado")
+
+    def _editar_slot(self, slot: HorarioSlot):
+        dlg = EditHorarioSlotDialog(slot, es_nuevo=False, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            if dlg.eliminar_solicitado:
+                self.db.eliminar_slot(slot.id)
+                self.on_changed("Tramo horario eliminado")
+            else:
+                self.db.guardar_slot(dlg.get_slot())
+                self.on_changed("Tramo horario actualizado")
+            self._recargar()
+
+    def _eliminar_slot(self, slot: HorarioSlot):
+        self.db.eliminar_slot(slot.id)
+        self._recargar()
+        self.on_changed("Tramo horario eliminado")
+
+
+class ObservacionDialog(QDialog):
+    def __init__(self, alumno: Alumno, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Anotación de conducta — {alumno.nombreCompleto}")
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+
+        lbl = QLabel(f"<b>{alumno.nombre_seneca}</b> ({alumno.unidad})")
+        lbl.setStyleSheet("color: #1565C0;")
+        layout.addWidget(lbl)
+
+        self.txt_obs = QTextEdit()
+        self.txt_obs.setPlaceholderText("Escribe la observación, incidente, mérito o aviso para tutoría...")
+        self.txt_obs.setMinimumHeight(110)
+        layout.addWidget(self.txt_obs)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar Anotación")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._on_save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _on_save(self):
+        if not self.txt_obs.toPlainText().strip():
+            QMessageBox.warning(self, "Aviso", "Escribe un texto antes de guardar.")
+            return
+        self.accept()
+
+    def get_texto(self) -> str:
+        return self.txt_obs.toPlainText().strip()
+
+
+class AlumnoDetalleDialog(QDialog):
+    def __init__(
+        self,
+        db: DatabaseManager,
+        alumno: Alumno,
+        on_changed: Callable[[], None],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.alumno = alumno
+        self.on_changed = on_changed
+        self.setWindowTitle(f"Ficha del Alumno — {alumno.nombre_seneca}")
+        self.setMinimumSize(540, 500)
+
+        self.main_layout = QVBoxLayout(self)
+        header = QFrame()
+        header.setProperty("class", "cardInfo")
+        hl = QVBoxLayout(header)
+        hl.addWidget(QLabel(f"<b style='font-size:15px;'>{alumno.nombre_seneca}</b>"))
+        meta = [f"Unidad: <b>{alumno.unidad}</b>"]
+        if alumno.curso:
+            meta.append(f"Curso: {alumno.curso}")
+        if alumno.nie:
+            meta.append(f"NIE: {alumno.nie}")
+        if alumno.email:
+            meta.append(f"Email: {alumno.email}")
+        hl.addWidget(QLabel(" &nbsp;|&nbsp; ".join(meta)))
+
+        self.lbl_totales = QLabel()
+        hl.addWidget(self.lbl_totales)
+        self.main_layout.addWidget(header)
+
+        self.main_layout.addWidget(QLabel("<b>Historial de Conducta y Observaciones:</b>"))
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.container = QWidget()
+        self.records_layout = QVBoxLayout(self.container)
+        self.records_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.scroll.setWidget(self.container)
+        self.main_layout.addWidget(self.scroll, 1)
+
+        btn_close = QPushButton("Cerrar")
+        btn_close.setProperty("class", "primaryBtn")
+        btn_close.clicked.connect(self.accept)
+        row_b = QHBoxLayout()
+        row_b.addStretch()
+        row_b.addWidget(btn_close)
+        self.main_layout.addLayout(row_b)
+
+        self._recargar()
+
+    def _recargar(self):
+        pos, neg = self.db.get_totales_conducta_alumno(self.alumno.id)
+        self.lbl_totales.setText(
+            f"<span style='color:#2E7D32; font-weight:700;'>😊 Positivos totales: +{pos}</span>"
+            f" &nbsp;&nbsp; <span style='color:#C62828; font-weight:700;'>😟 Negativos totales: -{neg}</span>"
+        )
+        while self.records_layout.count():
+            it = self.records_layout.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+
+        registros = self.db.get_registros_por_alumno(self.alumno.id)
+        if not registros:
+            lbl = QLabel("Sin registros de conducta ni observaciones todavía.")
+            lbl.setStyleSheet("color:#64748B; padding:16px;")
+            self.records_layout.addWidget(lbl)
+            return
+
+        for reg in registros:
+            card = QFrame()
+            card.setProperty("class", "card")
+            row = QHBoxLayout(card)
+            row.setContentsMargins(10, 8, 10, 8)
+            icono = "😊" if reg.tipo == "POSITIVO" else ("😟" if reg.tipo == "NEGATIVO" else "📝")
+            color = "#2E7D32" if reg.tipo == "POSITIVO" else ("#C62828" if reg.tipo == "NEGATIVO" else "#1565C0")
+            col = QVBoxLayout()
+            col.addWidget(QLabel(f"<b style='color:{color};'>{icono} {reg.tipo}</b> &nbsp;•&nbsp; {reg.fecha} {reg.hora}"))
+            if reg.observacion:
+                obs = QLabel(reg.observacion)
+                obs.setWordWrap(True)
+                col.addWidget(obs)
+            row.addLayout(col, 1)
+
+            btn_del = QPushButton("Eliminar")
+            btn_del.setProperty("class", "dangerBtn")
+            btn_del.clicked.connect(lambda _=False, r_id=reg.id: self._eliminar(r_id))
+            row.addWidget(btn_del)
+            self.records_layout.addWidget(card)
+
+    def _eliminar(self, reg_id: int):
+        self.db.eliminar_registro_conducta(reg_id)
+        self._recargar()
+        self.on_changed()
+
+
+class CrearActividadDialog(QDialog):
+    def __init__(
+        self,
+        unidad_sda: str,
+        area: str,
+        curso: str,
+        grupo: str,
+        criterios: list[CriterioEvaluacion],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.criterios = criterios
+        self.setWindowTitle("Nueva Actividad de Evaluación")
+        self.setMinimumSize(580, 540)
+
+        layout = QVBoxLayout(self)
+        sda_label = unidad_sda.replace("SA", "SdA ")
+        lbl_sub = QLabel(f"<b>{sda_label}</b> &nbsp;•&nbsp; {area} &nbsp;•&nbsp; {grupo}")
+        lbl_sub.setStyleSheet("color:#1565C0;")
+        layout.addWidget(lbl_sub)
+
+        self.txt_nombre = QLineEdit()
+        self.txt_nombre.setPlaceholderText("Ej: Control tema 1, Exposición oral, Cuaderno...")
+        layout.addWidget(QLabel("Nombre de la actividad:"))
+        layout.addWidget(self.txt_nombre)
+
+        self.txt_buscar = QLineEdit()
+        self.txt_buscar.setPlaceholderText("Filtrar criterios por código o descripción...")
+        self.txt_buscar.textChanged.connect(self._filtrar)
+        layout.addWidget(self.txt_buscar)
+
+        self.lbl_count = QLabel("Selecciona los criterios oficiales (0 marcados):")
+        layout.addWidget(self.lbl_count)
+
+        self.list_widget = QListWidget()
+        self.list_widget.itemChanged.connect(self._actualizar_conteo)
+        layout.addWidget(self.list_widget, 1)
+
+        self._poblar_lista()
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Crear Actividad")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._validar)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _poblar_lista(self):
+        for c in self.criterios:
+            comp = c.competencia or "—"
+            item = QListWidgetItem(f"{c.codigo} (Comp. {comp}) — {c.descripcion}")
+            item.setData(Qt.ItemDataRole.UserRole, c.codigo)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.list_widget.addItem(item)
+
+    def _filtrar(self, texto: str):
+        q = texto.strip().lower()
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            it.setHidden(bool(q) and q not in it.text().lower())
+
+    def _actualizar_conteo(self):
+        n = len(self.get_criterios_seleccionados())
+        self.lbl_count.setText(f"Selecciona los criterios oficiales ({n} marcados):")
+
+    def _validar(self):
+        if not self.txt_nombre.text().strip():
+            QMessageBox.warning(self, "Faltan datos", "Introduce un nombre para la actividad.")
+            return
+        if not self.get_criterios_seleccionados():
+            QMessageBox.warning(self, "Faltan datos", "Marca al menos un criterio de evaluación.")
+            return
+        self.accept()
+
+    def get_nombre(self) -> str:
+        return self.txt_nombre.text().strip()
+
+    def get_criterios_seleccionados(self) -> list[str]:
+        res = []
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                res.append(str(it.data(Qt.ItemDataRole.UserRole)))
+        return res
+
+
+class CalificarAlumnoDialog(QDialog):
+    def __init__(
+        self,
+        alumno: Alumno,
+        actividad: ActividadEvaluacion,
+        criterios_catalogo: list[CriterioEvaluacion],
+        notas_actuales: list[NotaEvaluacion],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(f"Calificar — {alumno.nombre_seneca}")
+        self.setMinimumWidth(480)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"<b style='font-size:15px;'>{alumno.nombre_seneca}</b>"))
+        sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
+        lbl_act = QLabel(f"{actividad.nombre} &nbsp;•&nbsp; {sda_lbl}")
+        lbl_act.setStyleSheet("color:#1565C0; font-weight:600;")
+        layout.addWidget(lbl_act)
+
+        lbl_help = QLabel("Introduce notas de 1 a 10 (escribe 0 o deja en blanco para quitar la nota):")
+        lbl_help.setStyleSheet("color:#64748B; font-size:12px;")
+        layout.addWidget(lbl_help)
+
+        try:
+            codigos = json.loads(actividad.criteriosCodigosJson)
+        except Exception:
+            codigos = []
+
+        crit_map = {c.codigo: c for c in criterios_catalogo}
+        self.inputs: dict[str, QLineEdit] = {}
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        cont = QWidget()
+        form = QVBoxLayout(cont)
+
+        for cod in codigos:
+            crit = crit_map.get(cod)
+            desc = crit.descripcion if crit else ""
+            lbl_c = QLabel(f"<b style='color:#1565C0;'>{cod}</b>" + (f" — {desc}" if desc else ""))
+            lbl_c.setWordWrap(True)
+            form.addWidget(lbl_c)
+
+            existente = next(
+                (
+                    n for n in notas_actuales
+                    if n.alumnoNombre.lower() == alumno.nombreCompleto.lower()
+                    and n.actividadId == actividad.id
+                    and n.criterioCodigo == cod
+                ),
+                None,
+            )
+            edt = QLineEdit()
+            edt.setPlaceholderText("Nota (1.0 - 10.0)")
+            if existente and existente.valor is not None:
+                edt.setText(f"{existente.valor:.1f}")
+            form.addWidget(edt)
+            self.inputs[cod] = edt
+
+        scroll.setWidget(cont)
+        layout.addWidget(scroll, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Guardar Notas")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def get_notas(self) -> dict[str, Optional[float]]:
+        resultado: dict[str, Optional[float]] = {}
+        for cod, edt in self.inputs.items():
+            txt = edt.text().strip().replace(",", ".")
+            if not txt:
+                resultado[cod] = None
+                continue
+            try:
+                val = float(txt)
+                resultado[cod] = min(10.0, val) if val > 0.0 else None
+            except ValueError:
+                resultado[cod] = None
+        return resultado
+
+
+class GestionActividadesDialog(QDialog):
+    def __init__(
+        self,
+        db: DatabaseManager,
+        on_deleted: Callable[[str], None],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.db = db
+        self.on_deleted = on_deleted
+        self.setWindowTitle("Gestión de Actividades de Evaluación")
+        self.setMinimumSize(560, 460)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Lista completa de actividades creadas (pulsa Eliminar para borrar una actividad y sus notas):"))
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.cont = QWidget()
+        self.list_lay = QVBoxLayout(self.cont)
+        self.list_lay.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.scroll.setWidget(self.cont)
+        layout.addWidget(self.scroll, 1)
+
+        btn_close = QPushButton("Cerrar")
+        btn_close.setProperty("class", "primaryBtn")
+        btn_close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(btn_close)
+        layout.addLayout(row)
+
+        self._recargar()
+
+    def _recargar(self):
+        while self.list_lay.count():
+            it = self.list_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+
+        actividades = self.db.get_todas_actividades_directo()
+        if not actividades:
+            lbl = QLabel("No hay actividades creadas todavía. Crea una desde la pestaña 'Por SdAs (Actividades)'.")
+            lbl.setStyleSheet("color:#64748B; padding:16px;")
+            self.list_lay.addWidget(lbl)
+            return
+
+        for act in actividades:
+            try:
+                crits = ", ".join(json.loads(act.criteriosCodigosJson))
+            except Exception:
+                crits = "—"
+            card = QFrame()
+            card.setProperty("class", "card")
+            h = QHBoxLayout(card)
+            h.setContentsMargins(12, 10, 12, 10)
+            col = QVBoxLayout()
+            col.addWidget(QLabel(f"<b>{act.nombre}</b>"))
+            sda_lbl = act.unidadSda.replace("SA", "SdA ")
+            sub = QLabel(f"{sda_lbl} • {act.area} ({act.grupo})")
+            sub.setStyleSheet("color:#1565C0; font-size:12px;")
+            col.addWidget(sub)
+            c_lbl = QLabel(f"Criterios: {crits}")
+            c_lbl.setWordWrap(True)
+            c_lbl.setStyleSheet("color:#64748B; font-size:11px;")
+            col.addWidget(c_lbl)
+            h.addLayout(col, 1)
+
+            btn_del = QPushButton("Eliminar")
+            btn_del.setProperty("class", "dangerBtn")
+            btn_del.clicked.connect(lambda _=False, a_id=act.id, a_nom=act.nombre: self._eliminar(a_id, a_nom))
+            h.addWidget(btn_del)
+            self.list_lay.addWidget(card)
+
+    def _eliminar(self, act_id: int, nombre: str):
+        self.db.eliminar_actividad(act_id)
+        self._recargar()
+        self.on_deleted(f"Actividad '{nombre}' eliminada")
+
+
+class SelectorUnidadesAreasDialog(QDialog):
+    def __init__(
+        self,
+        unidades: list[str],
+        todas_areas: list[str],
+        asignaciones_guardadas: dict[str, set[str]],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.unidades = unidades
+        self.todas_areas = todas_areas
+        self.setWindowTitle("Selecciona Unidades y Áreas (Séneca)")
+        self.setMinimumSize(620, 560)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("<b>Marca los grupos que impartes y selecciona manualmente las áreas de cada uno:</b>"))
+
+        row_top = QHBoxLayout()
+        btn_all = QPushButton("Todas las unidades")
+        btn_none = QPushButton("Desmarcar todas")
+        row_top.addWidget(btn_all)
+        row_top.addWidget(btn_none)
+        row_top.addStretch()
+        layout.addLayout(row_top)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        cont = QWidget()
+        cont_lay = QVBoxLayout(cont)
+        cont_lay.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        self.unit_checks: dict[str, QCheckBox] = {}
+        self.area_checks: dict[str, dict[str, QCheckBox]] = {}
+
+        for u in unidades:
+            card = QFrame()
+            card.setProperty("class", "card")
+            cv = QVBoxLayout(card)
+            cv.setContentsMargins(10, 8, 10, 8)
+
+            chk_u = QCheckBox(f"Grupo {u}")
+            chk_u.setChecked(True)
+            chk_u.setStyleSheet("font-weight:700; font-size:14px;")
+            cv.addWidget(chk_u)
+            self.unit_checks[u] = chk_u
+
+            # Áreas sin marcar por defecto salvo que ya estuvieran guardadas previamente
+            guardadas = asignaciones_guardadas.get(u, set())
+            areas_box = QWidget()
+            av = QVBoxLayout(areas_box)
+            av.setContentsMargins(20, 4, 4, 4)
+
+            row_areas_hdr = QHBoxLayout()
+            row_areas_hdr.addWidget(QLabel(f"<span style='color:#1565C0; font-size:12px;'>Áreas impartidas en {u}:</span>"))
+            btn_ua_all = QPushButton("Todas")
+            btn_ua_none = QPushButton("Ninguna")
+            row_areas_hdr.addStretch()
+            row_areas_hdr.addWidget(btn_ua_all)
+            row_areas_hdr.addWidget(btn_ua_none)
+            av.addLayout(row_areas_hdr)
+
+            self.area_checks[u] = {}
+            # 3 columnas de checkboxes para pantalla de escritorio
+            row_grid = None
+            for idx, area in enumerate(todas_areas):
+                if idx % 3 == 0:
+                    row_grid = QHBoxLayout()
+                    av.addLayout(row_grid)
+                chk_a = QCheckBox(area)
+                chk_a.setChecked(area in guardadas)
+                row_grid.addWidget(chk_a)
+                self.area_checks[u][area] = chk_a
+
+            btn_ua_all.clicked.connect(lambda _=False, unit=u: self._set_areas(unit, True))
+            btn_ua_none.clicked.connect(lambda _=False, unit=u: self._set_areas(unit, False))
+
+            cv.addWidget(areas_box)
+            cont_lay.addWidget(card)
+
+        btn_all.clicked.connect(lambda: self._set_all_units(True))
+        btn_none.clicked.connect(lambda: self._set_all_units(False))
+
+        scroll.setWidget(cont)
+        layout.addWidget(scroll, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Importar unidades seleccionadas")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._validar)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _set_all_units(self, checked: bool):
+        for chk in self.unit_checks.values():
+            chk.setChecked(checked)
+
+    def _set_areas(self, unit: str, checked: bool):
+        for chk in self.area_checks[unit].values():
+            chk.setChecked(checked)
+
+    def _validar(self):
+        if not self.get_unidades_marcadas():
+            QMessageBox.warning(self, "Aviso", "Selecciona al menos un grupo para importar.")
+            return
+        self.accept()
+
+    def get_unidades_marcadas(self) -> set[str]:
+        return {u for u, chk in self.unit_checks.items() if chk.isChecked()}
+
+    def get_areas_por_unidad(self) -> dict[str, set[str]]:
+        return {
+            u: {a for a, chk in checks.items() if chk.isChecked()}
+            for u, checks in self.area_checks.items()
+            if self.unit_checks[u].isChecked()
+        }
+
+
+class SelectorDocenteFetDialog(QDialog):
+    def __init__(self, docentes: list[str], docente_inicial: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("¿Quién eres en este horario FET?")
+        self.setMinimumWidth(400)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Selecciona tu nombre de la columna 'Teachers' para extraer tu horario:"))
+
+        self.cmb = QComboBox()
+        for d in docentes:
+            self.cmb.addItem(d)
+        idx = self.cmb.findText(docente_inicial, Qt.MatchFlag.MatchFixedString)
+        if idx >= 0:
+            self.cmb.setCurrentIndex(idx)
+        layout.addWidget(self.cmb)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Importar mi horario")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def get_docente(self) -> str:
+        return self.cmb.currentText().strip()

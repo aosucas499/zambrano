@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+LINUX_ROOT = Path(__file__).resolve().parent.parent
+if str(LINUX_ROOT) not in sys.path:
+    sys.path.insert(0, str(LINUX_ROOT))
+
+from cuaderno_zambrano import backup_manager, csv_parser, exporters
+from cuaderno_zambrano.database import DatabaseManager
+from cuaderno_zambrano.models import ActividadEvaluacion
+
+
+class CoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp_dir.name) / "test.db"
+        self.db = DatabaseManager(self.db_path)
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self.tmp_dir.cleanup()
+
+    def test_criterios_oficiales_precargados(self) -> None:
+        count = self.db.asegurar_criterios_precargados()
+        self.assertGreater(count, 500)
+        areas = self.db.get_areas_disponibles("")
+        self.assertIn("Lengua", areas)
+        self.assertIn("Matemáticas", areas)
+        criterios_mate_3 = self.db.get_criterios_filtrados("Matemáticas", "3ºA")
+        self.assertTrue(len(criterios_mate_3) > 0)
+        self.assertTrue(all(c.area == "Matemáticas" and "3" in c.curso for c in criterios_mate_3))
+
+    def test_android_json_backup_roundtrip_exacto(self) -> None:
+        android_backup = {
+            "version": 1,
+            "app": "Cuaderno de Zambrano",
+            "fechaExportacion": "2026-11-10T18:30:00",
+            "alumnos": [
+                {
+                    "id": 42,
+                    "nie": "998877",
+                    "nombreCompleto": "García López, Lucía",
+                    "primerApellido": "García",
+                    "segundoApellido": "López",
+                    "nombre": "Lucía",
+                    "curso": "3º Educación Primaria",
+                    "unidad": "3ºA",
+                    "unidadNormalizada": "3A",
+                    "telefonoUrgencia": "611223344",
+                    "email": "lucia@g.educaand.es",
+                }
+            ],
+            "companeros": [
+                {"id": 7, "nombre": "Pérez Ruiz, Ana", "email": "aperez@g.educaand.es"}
+            ],
+            "horario": [
+                {
+                    "id": 15,
+                    "docente": "Ana Pérez",
+                    "diaSemana": 1,
+                    "horaInicio": "09:00",
+                    "horaFin": "10:00",
+                    "grupo": "3ºA",
+                    "asignatura": "Matemáticas",
+                    "aula": "Aula 3A",
+                    "colorHex": "#1E88E5",
+                }
+            ],
+            "diario": [
+                {
+                    "id": 90,
+                    "fecha": "2026-11-09",
+                    "fechaVisible": "09/11/2026",
+                    "hora": "09:00 - 10:00",
+                    "grupo": "3ºA - Matemáticas",
+                    "actividad": "Multiplicaciones",
+                    "observaciones": "Repasar tabla del 7",
+                    "completada": True,
+                    "llaveUnica": "20261109_0900",
+                    "orden": 0,
+                }
+            ],
+            "conducta": [
+                {
+                    "id": 31,
+                    "alumnoId": 42,
+                    "fecha": "2026-11-09",
+                    "hora": "09:30",
+                    "tipo": "POSITIVO",
+                    "observacion": "Ayuda a compañeros",
+                    "timestamp": 1762700000000,
+                }
+            ],
+            "actividades": [
+                {
+                    "id": 12,
+                    "nombre": "Control Cálculo",
+                    "area": "Matemáticas",
+                    "curso": "3º",
+                    "grupo": "3ºA",
+                    "unidadSda": "SA1",
+                    "criteriosCodigosJson": '["1.1.a","2.1.a"]',
+                    "fechaCreacion": 1762700000000,
+                }
+            ],
+            "notas": [
+                {
+                    "id": 501,
+                    "alumnoNombre": "García López, Lucía",
+                    "actividadId": 12,
+                    "area": "Matemáticas",
+                    "curso": "3º",
+                    "grupo": "3ºA",
+                    "unidadSda": "SA1",
+                    "criterioCodigo": "1.1.a",
+                    "valor": 8.5,
+                },
+                {
+                    "id": 502,
+                    "alumnoNombre": "García López, Lucía",
+                    "actividadId": 12,
+                    "area": "Matemáticas",
+                    "curso": "3º",
+                    "grupo": "3ºA",
+                    "unidadSda": "SA1",
+                    "criterioCodigo": "2.1.a",
+                },
+            ],
+            "configuracion": [
+                {"clave": "docente_activo", "valor": "Ana Pérez"},
+                {"clave": "unidades_areas_asignadas", "valor": '{"3ºA":["Matemáticas","Lengua"]}'},
+                {"clave": "bd_inicializada", "valor": "true"},
+            ],
+        }
+
+        in_file = Path(self.tmp_dir.name) / "android_in.json"
+        in_file.write_text(json.dumps(android_backup, ensure_ascii=False), encoding="utf-8")
+
+        res_in = backup_manager.restaurar_copia_seguridad(self.db, in_file)
+        self.assertEqual(res_in.alumnos, 1)
+        self.assertEqual(res_in.actividades, 1)
+        self.assertEqual(res_in.notas, 2)
+        self.assertEqual(self.db.get_docente_activo(), "Ana Pérez")
+        self.assertEqual(self.db.get_areas_disponibles("3ºA"), ["Lengua", "Matemáticas"])
+
+        # Modificar una nota y añadir una carita en Linux
+        act = self.db.get_todas_actividades_directo()[0]
+        self.db.guardar_calificaciones_alumno("García López, Lucía", act, {"1.1.a": 9.0, "2.1.a": 7.0})
+        self.db.agregar_registro_conducta(42, "2026-11-10", "10:15", "OBSERVACION", "Excelente progreso")
+
+        out_file = Path(self.tmp_dir.name) / "linux_out.json"
+        res_out = backup_manager.exportar_copia_seguridad(self.db, out_file)
+        self.assertEqual(res_out.conductas, 2)
+
+        exported = json.loads(out_file.read_text(encoding="utf-8"))
+        self.assertEqual(exported["version"], 1)
+        self.assertEqual(exported["app"], "Cuaderno de Zambrano")
+        self.assertEqual(exported["alumnos"][0]["id"], 42)
+        self.assertEqual(exported["actividades"][0]["id"], 12)
+        notas_map = {n["criterioCodigo"]: n.get("valor") for n in exported["notas"]}
+        self.assertEqual(notas_map["1.1.a"], 9.0)
+        self.assertEqual(notas_map["2.1.a"], 7.0)
+
+    def test_fet_merging_y_seneca_iso8859_15(self) -> None:
+        fet_csv = (
+            "Activity Id,Day,Hour,Students Sets,Subject,Teachers,Room\n"
+            "1,D1,09:00-09:30,3ºA,Matemáticas,Profe Uno+Profe Dos,Aula 3\n"
+            "2,D1,09:30-10:00,3ºA,Matemáticas,Profe Uno,Aula 3\n"
+            "3,D2,10:00-10:30,4ºB,Inglés,Profe Dos,Aula 4\n"
+        ).encode("iso-8859-15")
+
+        teachers = csv_parser.extract_all_teachers(fet_csv)
+        self.assertEqual(teachers, ["Profe Dos", "Profe Uno"])
+
+        slots = csv_parser.parse_fet_horario(fet_csv, "Profe Uno")
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(slots[0].horaInicio, "09:00")
+        self.assertEqual(slots[0].horaFin, "10:00")
+        self.assertEqual(slots[0].grupo, "3ºA")
+
+        seneca_csv = (
+            "Alumno/a;Unidad;Curso;Nº Id. Escolar\n"
+            "Muñoz Pérez, Sofía;3ºA;3º Primaria;12345\n"
+            "Álvarez Gómez, Mateo;4ºB;4º Primaria;67890\n"
+        ).encode("iso-8859-15")
+
+        unidades = csv_parser.extraer_unidades_disponibles(seneca_csv)
+        self.assertEqual(unidades, ["3ºA", "4ºB"])
+        alumnos = csv_parser.parse_seneca_alumnos(seneca_csv, {"3ºA"})
+        self.assertEqual(len(alumnos), 1)
+        self.assertEqual(alumnos[0].nombre, "Sofía")
+        self.assertEqual(alumnos[0].primerApellido, "Muñoz")
+
+    def test_calculo_medias_globales_y_exportacion_seneca(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        self.assertEqual(len(alumnos), 10)
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        self.assertTrue(len(criterios) >= 2)
+
+        act = ActividadEvaluacion(
+            nombre="Lectura Exprés",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([criterios[0].codigo, criterios[1].codigo]),
+        )
+        act_id = self.db.crear_actividad(act, [criterios[0].codigo, criterios[1].codigo], alumnos)
+        act.id = act_id
+
+        al = alumnos[0]
+        self.db.guardar_calificaciones_alumno(
+            al.nombreCompleto, act, {criterios[0].codigo: 8.0, criterios[1].codigo: 6.0}
+        )
+        notas = self.db.get_todas_notas_directo()
+        filas = self.db.calcular_filas_globales(alumnos, criterios, notas)
+        fila_al = next(f for f in filas if f.alumno.id == al.id)
+        self.assertAlmostEqual(fila_al.mediasCriterios[criterios[0].codigo], 8.0)
+        self.assertAlmostEqual(fila_al.mediasCriterios[criterios[1].codigo], 6.0)
+        self.assertAlmostEqual(fila_al.mediaGlobal or 0.0, 7.0)
+
+        tsv, csv_txt = exporters.construir_datos_seneca_sda(alumnos, [act], notas)
+        self.assertIn("Lectura Exprés", tsv)
+        self.assertIn("8.0 · 6.0", tsv)
+        self.assertTrue(csv_txt.startswith("\uFEFF"))
+
+    def test_sincronizacion_diario_y_whatsapp(self) -> None:
+        self.db.inicializar_si_vacio()
+        doc = self.db.get_docente_activo()
+        lunes = date(2026, 11, 23)  # Lunes
+        self.assertTrue(self.db.sincronizar_dia_lectivo(lunes, doc))
+        # Segunda sincronización no duplica clases
+        self.db.sincronizar_dia_lectivo(lunes, doc)
+        clases = self.db.get_clases_por_fecha(lunes.isoformat())
+        self.assertEqual(len(clases), 4)
+
+        wsp = exporters.formatear_texto_whatsapp("23/11/2026", clases)
+        self.assertIn("PROGRAMACIÓN DOCENTE - 23/11/2026", wsp)
+        self.assertIn("Cuaderno de Zambrano", wsp)
+
+
+if __name__ == "__main__":
+    unittest.main()
