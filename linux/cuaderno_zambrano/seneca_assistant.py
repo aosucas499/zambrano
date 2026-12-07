@@ -6,7 +6,7 @@ from enum import Enum
 
 from .models import ActividadEvaluacion, Alumno, NotaEvaluacion
 
-URL_SENECA_PORTAL = "https://www.juntadeandalucia.es/educacion/senecav2/"
+URL_SENECA_PORTAL = "https://seneca.juntadeandalucia.es"
 URL_PORTAL_DOCENTE = "https://portaldocente.juntadeandalucia.es/portaldocente/"
 CRITERIO_TODOS = "__ALL__"
 
@@ -106,18 +106,18 @@ def construir_texto_columna_criterio(
     return "\n".join(lineas) + "\n"
 
 
-def generar_script_volcado(
+def construir_payload_dict(
     filas: list[AlumnoNotaVolcado],
     actividad_nombre: str,
     criterio_seleccionado: str,
     criterios_actividad: list[str],
     columna_indice: int = 0,
     mostrar_toast_en_pagina: bool = False,
-) -> str:
-    payload = {
+) -> dict:
+    return {
         "actividadNombre": actividad_nombre,
         "criterioSeleccionado": criterio_seleccionado,
-        "criteriosActividad": criterios_actividad,
+        "criteriosActividad": list(criterios_actividad),
         "columnaIndice": int(columna_indice),
         "mostrarToastEnPagina": bool(mostrar_toast_en_pagina),
         "alumnos": [
@@ -130,6 +130,24 @@ def generar_script_volcado(
             for f in filas
         ],
     }
+
+
+def generar_script_volcado(
+    filas: list[AlumnoNotaVolcado],
+    actividad_nombre: str,
+    criterio_seleccionado: str,
+    criterios_actividad: list[str],
+    columna_indice: int = 0,
+    mostrar_toast_en_pagina: bool = False,
+) -> str:
+    payload = construir_payload_dict(
+        filas=filas,
+        actividad_nombre=actividad_nombre,
+        criterio_seleccionado=criterio_seleccionado,
+        criterios_actividad=criterios_actividad,
+        columna_indice=columna_indice,
+        mostrar_toast_en_pagina=mostrar_toast_en_pagina,
+    )
     payload_json = json.dumps(payload, ensure_ascii=False)
     return _build_injector_script(payload_json)
 

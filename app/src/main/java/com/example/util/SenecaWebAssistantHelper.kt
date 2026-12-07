@@ -34,7 +34,7 @@ data class SenecaVolcadoResultado(
 
 object SenecaWebAssistantHelper {
 
-    const val URL_SENECA_PORTAL = "https://www.juntadeandalucia.es/educacion/senecav2/"
+    const val URL_SENECA_PORTAL = "https://seneca.juntadeandalucia.es"
     const val URL_PORTAL_DOCENTE = "https://portaldocente.juntadeandalucia.es/portaldocente/"
     const val CRITERIO_TODOS = "__ALL__"
 

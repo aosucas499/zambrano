@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Cuaderno de Zambrano - Puente Séneca",
+  "version": "1.0.0",
+  "description": "Vuelca las calificaciones de Cuaderno de Zambrano en la pestaña abierta de Séneca.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*.juntadeandalucia.es/*"
+  ],
+  "action": {
+    "default_title": "Volcar notas a Séneca",
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "puente-seneca@cuadernozambrano.local",
+      "strict_min_version": "109.0"
+    }
+  }
+}

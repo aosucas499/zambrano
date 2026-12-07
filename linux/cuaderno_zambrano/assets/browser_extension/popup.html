@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Puente Séneca - Cuaderno de Zambrano</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      width: 340px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #F8FAFC;
+      color: #0F172A;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0F172A;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .badge-ok { background: #DCFCE7; color: #166534; }
+    .badge-err { background: #FEE2E2; color: #991B1B; }
+    .card {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .row {
+      margin-bottom: 4px;
+    }
+    .row strong {
+      color: #334155;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      flex: 1;
+      background: #1565C0;
+      color: #FFFFFF;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #0D47A1;
+    }
+    .btn-secondary {
+      background: #E2E8F0;
+      color: #1E293B;
+    }
+    .btn-secondary:hover:not(:disabled) {
+      background: #CBD5E1;
+    }
+    .result {
+      margin-top: 10px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      line-height: 1.4;
+      display: none;
+    }
+    .result.ok { display: block; background: #DCFCE7; color: #166534; }
+    .result.warn { display: block; background: #FEF3C7; color: #92400E; }
+    .result.err { display: block; background: #FEE2E2; color: #991B1B; }
+    .hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: #64748B;
+      line-height: 1.35;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title">Cuaderno de Zambrano</div>
+    <span id="badgeEstado" class="badge badge-err">Conectando…</span>
+  </div>
+
+  <div id="infoCard" class="card">
+    Buscando datos en la app de escritorio (puerto 18492)…
+  </div>
+
+  <div class="actions">
+    <button id="btnVolcar" class="btn-primary" disabled>Volcar notas en esta pestaña</button>
+    <button id="btnRefrescar" class="btn-secondary" title="Recargar datos">↻</button>
+  </div>
+
+  <div id="resultBox" class="result"></div>
+
+  <div class="hint">
+    Abre en Séneca la pantalla de evaluación de tu actividad/criterios y pulsa <b>Volcar notas</b>. Revisa las celdas marcadas en verde antes de guardar en Séneca.
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

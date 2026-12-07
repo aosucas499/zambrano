@@ -4,9 +4,15 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -42,14 +48,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
@@ -150,6 +159,10 @@ fun SenecaWebAssistantDialog(
     var canGoForward by remember { mutableStateOf(false) }
     var progressCarga by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var popupWebView by remember { mutableStateOf<WebView?>(null) }
+    var modoEscritorio by remember { mutableStateOf(false) }
+    var errorCargaWeb by remember { mutableStateOf<String?>(null) }
+    var jsDialogState by remember { mutableStateOf<SenecaJsDialogState?>(null) }
 
     var expandedActividad by remember { mutableStateOf(false) }
     var expandedCriterio by remember { mutableStateOf(false) }
@@ -188,17 +201,14 @@ fun SenecaWebAssistantDialog(
 
     DisposableEffect(Unit) {
         onDispose {
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Exception) {
+            }
+            popupWebView?.destroy()
+            popupWebView = null
             webViewRef?.destroy()
             webViewRef = null
-        }
-    }
-
-    BackHandler {
-        val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
-            wv.goBack()
-        } else {
-            onDismiss()
         }
     }
 
@@ -206,6 +216,20 @@ fun SenecaWebAssistantDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        BackHandler {
+            val popup = popupWebView
+            val wv = webViewRef
+            when {
+                popup != null && popup.canGoBack() -> popup.goBack()
+                popup != null -> {
+                    popup.destroy()
+                    popupWebView = null
+                }
+                wv != null && wv.canGoBack() -> wv.goBack()
+                else -> onDismiss()
+            }
+        }
+
         Surface(
             modifier = Modifier
                 .fillMaxSize()
@@ -518,38 +542,42 @@ fun SenecaWebAssistantDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
                         onClick = { webViewRef?.goBack() },
                         enabled = canGoBack,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = { webViewRef?.goForward() },
                         enabled = canGoForward,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Adelante", modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(
-                        onClick = { webViewRef?.reload() },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Recargar", modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Adelante", modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = {
+                            errorCargaWeb = null
+                            webViewRef?.reload()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Recargar", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            errorCargaWeb = null
                             urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
                             webViewRef?.loadUrl(SenecaWebAssistantHelper.URL_SENECA_PORTAL)
                         },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
-                        Icon(Icons.Default.Home, contentDescription = "Inicio Séneca", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Home, contentDescription = "Inicio Séneca", modifier = Modifier.size(18.dp))
                     }
                     OutlinedTextField(
                         value = urlTexto,
@@ -560,6 +588,7 @@ fun SenecaWebAssistantDialog(
                         keyboardActions = KeyboardActions(
                             onGo = {
                                 focusManager.clearFocus()
+                                errorCargaWeb = null
                                 val destino = normalizarUrl(urlTexto)
                                 urlTexto = destino
                                 webViewRef?.loadUrl(destino)
@@ -569,6 +598,42 @@ fun SenecaWebAssistantDialog(
                             .weight(1f)
                             .heightIn(min = 42.dp)
                     )
+                    IconButton(
+                        onClick = {
+                            val nuevoModo = !modoEscritorio
+                            modoEscritorio = nuevoModo
+                            webViewRef?.let { wv ->
+                                configurarUserAgentWebView(wv, nuevoModo)
+                                wv.reload()
+                            }
+                            onMensaje(if (nuevoModo) "Modo Escritorio activado" else "Modo Móvil activado")
+                        },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("btn_modo_escritorio_seneca")
+                    ) {
+                        Icon(
+                            imageVector = if (modoEscritorio) Icons.Default.DesktopWindows else Icons.Default.PhoneAndroid,
+                            contentDescription = if (modoEscritorio) "Cambiar a modo móvil" else "Cambiar a modo escritorio",
+                            tint = if (modoEscritorio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val destino = normalizarUrl(urlTexto)
+                            abrirEnNavegadorExterno(context, destino)
+                        },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("btn_abrir_externo_seneca")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Abrir en navegador externo",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 if (progressCarga in 1..99) {
@@ -578,7 +643,47 @@ fun SenecaWebAssistantDialog(
                     )
                 }
 
-                // --- 4. WEBVIEW INTEGRADO DE SÉNECA ---
+                // Banner si falla la carga de la página en lugar de dejar pantalla blanca
+                errorCargaWeb?.let { msgErr ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = msgErr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = {
+                                errorCargaWeb = null
+                                webViewRef?.reload()
+                            }) {
+                                Text("Reintentar")
+                            }
+                            TextButton(onClick = {
+                                abrirEnNavegadorExterno(context, normalizarUrl(urlTexto))
+                            }) {
+                                Text("Navegador")
+                            }
+                        }
+                    }
+                }
+
+                // --- 4. WEBVIEW INTEGRADO DE SÉNECA + CAPA DE POPUPS 2FA ---
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -586,14 +691,61 @@ fun SenecaWebAssistantDialog(
                 ) {
                     SenecaEmbeddedWebView(
                         initialUrl = SenecaWebAssistantHelper.URL_SENECA_PORTAL,
+                        modoEscritorio = modoEscritorio,
                         onWebViewCreated = { webViewRef = it },
                         onUrlChanged = { nuevaUrl ->
                             urlTexto = nuevaUrl
                             canGoBack = webViewRef?.canGoBack() == true
                             canGoForward = webViewRef?.canGoForward() == true
                         },
-                        onProgressChanged = { progressCarga = it }
+                        onProgressChanged = { progressCarga = it },
+                        onErrorCarga = { err -> errorCargaWeb = err },
+                        onClearError = { errorCargaWeb = null },
+                        onPopupRequested = { child ->
+                            popupWebView?.destroy()
+                            popupWebView = child
+                        },
+                        onPopupClosed = {
+                            popupWebView?.destroy()
+                            popupWebView = null
+                        },
+                        onJsDialog = { jsDialogState = it }
                     )
+
+                    popupWebView?.let { childWv ->
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Ventana de verificación / Séneca",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        TextButton(onClick = {
+                                            childWv.destroy()
+                                            popupWebView = null
+                                        }) {
+                                            Text("Cerrar ventana")
+                                        }
+                                    }
+                                }
+                                AndroidView(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    factory = { childWv }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // --- 5. BANNER DE RESULTADO DEL ÚLTIMO VOLCADO ---
@@ -798,58 +950,279 @@ fun SenecaWebAssistantDialog(
             }
         )
     }
+    // Diálogo nativo para alert / confirm / prompt de Séneca (evita bloqueos en 2FA)
+    jsDialogState?.let { jsDlg ->
+        var promptInput by remember(jsDlg) { mutableStateOf(jsDlg.defaultValue) }
+        AlertDialog(
+            onDismissRequest = {
+                jsDlg.cancel()
+                jsDialogState = null
+            },
+            title = { Text("Aviso de Séneca") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(jsDlg.mensaje, style = MaterialTheme.typography.bodyMedium)
+                    if (jsDlg.esPrompt) {
+                        OutlinedTextField(
+                            value = promptInput,
+                            onValueChange = { promptInput = it },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    jsDlg.confirm(promptInput)
+                    jsDialogState = null
+                }) {
+                    Text("Aceptar")
+                }
+            },
+            dismissButton = if (jsDlg.esConfirm || jsDlg.esPrompt) {
+                {
+                    TextButton(onClick = {
+                        jsDlg.cancel()
+                        jsDialogState = null
+                    }) {
+                        Text("Cancelar")
+                    }
+                }
+            } else {
+                null
+            }
+        )
+    }
+}
+
+private data class SenecaJsDialogState(
+    val mensaje: String,
+    val esConfirm: Boolean = false,
+    val esPrompt: Boolean = false,
+    val defaultValue: String = "",
+    val onConfirm: (String) -> Unit,
+    val onCancel: () -> Unit
+) {
+    fun confirm(input: String = "") = onConfirm(input)
+    fun cancel() = onCancel()
+}
+
+private fun crearWebViewConfigurado(
+    ctx: Context,
+    modoEscritorio: Boolean,
+    onUrlChanged: (String) -> Unit,
+    onProgressChanged: (Int) -> Unit,
+    onErrorCarga: (String) -> Unit,
+    onClearError: () -> Unit,
+    onPopupRequested: (WebView) -> Unit,
+    onPopupClosed: () -> Unit,
+    onJsDialog: (SenecaJsDialogState) -> Unit
+): WebView {
+    return WebView(ctx).apply {
+        configurarAjustesBaseWebView(this, modoEscritorio)
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url ?: return false
+                val scheme = url.scheme?.lowercase().orEmpty()
+                if (scheme != "http" && scheme != "https") {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: Exception) {
+                    }
+                    return true
+                }
+                return false
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                onClearError()
+                if (!url.isNullOrBlank()) onUrlChanged(url)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (!url.isNullOrBlank()) onUrlChanged(url)
+                try {
+                    CookieManager.getInstance().flush()
+                } catch (_: Exception) {
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    val desc = error?.description?.toString()?.ifBlank { "Error de conexión con Séneca" }
+                        ?: "Error de conexión con Séneca"
+                    onErrorCarga("No se pudo cargar la página: $desc")
+                }
+            }
+        }
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                onProgressChanged(newProgress)
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val child = crearWebViewConfigurado(
+                    ctx = ctx,
+                    modoEscritorio = modoEscritorio,
+                    onUrlChanged = {},
+                    onProgressChanged = onProgressChanged,
+                    onErrorCarga = onErrorCarga,
+                    onClearError = onClearError,
+                    onPopupRequested = onPopupRequested,
+                    onPopupClosed = onPopupClosed,
+                    onJsDialog = onJsDialog
+                )
+                transport.webView = child
+                resultMsg.sendToTarget()
+                onPopupRequested(child)
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                onPopupClosed()
+            }
+
+            override fun onJsAlert(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                if (result == null) return false
+                onJsDialog(
+                    SenecaJsDialogState(
+                        mensaje = message ?: "",
+                        onConfirm = { result.confirm() },
+                        onCancel = { result.cancel() }
+                    )
+                )
+                return true
+            }
+
+            override fun onJsConfirm(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                if (result == null) return false
+                onJsDialog(
+                    SenecaJsDialogState(
+                        mensaje = message ?: "",
+                        esConfirm = true,
+                        onConfirm = { result.confirm() },
+                        onCancel = { result.cancel() }
+                    )
+                )
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?
+            ): Boolean {
+                if (result == null) return false
+                onJsDialog(
+                    SenecaJsDialogState(
+                        mensaje = message ?: "",
+                        esPrompt = true,
+                        defaultValue = defaultValue ?: "",
+                        onConfirm = { value -> result.confirm(value) },
+                        onCancel = { result.cancel() }
+                    )
+                )
+                return true
+            }
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
+private fun configurarAjustesBaseWebView(webView: WebView, modoEscritorio: Boolean) {
+    webView.settings.apply {
+        javaScriptEnabled = true
+        javaScriptCanOpenWindowsAutomatically = true
+        setSupportMultipleWindows(true)
+        domStorageEnabled = true
+        databaseEnabled = true
+        builtInZoomControls = true
+        displayZoomControls = false
+        useWideViewPort = true
+        loadWithOverviewMode = true
+        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    }
+    configurarUserAgentWebView(webView, modoEscritorio)
+    val cookieManager = CookieManager.getInstance()
+    cookieManager.setAcceptCookie(true)
+    cookieManager.setAcceptThirdPartyCookies(webView, true)
+}
+
+private fun configurarUserAgentWebView(webView: WebView, modoEscritorio: Boolean) {
+    val settings = webView.settings
+    val baseUa = settings.userAgentString.orEmpty()
+    settings.userAgentString = if (modoEscritorio) {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    } else {
+        baseUa
+            .replace("; wv)", ")")
+            .replace(Regex("""Version/\d+\.\d+\s*"""), "")
+    }
+}
+
 @Composable
 private fun SenecaEmbeddedWebView(
     initialUrl: String,
+    modoEscritorio: Boolean,
     onWebViewCreated: (WebView) -> Unit,
     onUrlChanged: (String) -> Unit,
-    onProgressChanged: (Int) -> Unit
+    onProgressChanged: (Int) -> Unit,
+    onErrorCarga: (String) -> Unit,
+    onClearError: () -> Unit,
+    onPopupRequested: (WebView) -> Unit,
+    onPopupClosed: () -> Unit,
+    onJsDialog: (SenecaJsDialogState) -> Unit
 ) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
-            WebView(ctx).apply {
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    databaseEnabled = true
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                }
-                val cookieManager = CookieManager.getInstance()
-                cookieManager.setAcceptCookie(true)
-                cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        val scheme = request?.url?.scheme?.lowercase() ?: return false
-                        return scheme != "http" && scheme != "https"
-                    }
-
-                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                        if (!url.isNullOrBlank()) onUrlChanged(url)
-                    }
-
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        if (!url.isNullOrBlank()) onUrlChanged(url)
-                    }
-                }
-                webChromeClient = object : WebChromeClient() {
-                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                        onProgressChanged(newProgress)
-                    }
-                }
+            crearWebViewConfigurado(
+                ctx = ctx,
+                modoEscritorio = modoEscritorio,
+                onUrlChanged = onUrlChanged,
+                onProgressChanged = onProgressChanged,
+                onErrorCarga = onErrorCarga,
+                onClearError = onClearError,
+                onPopupRequested = onPopupRequested,
+                onPopupClosed = onPopupClosed,
+                onJsDialog = onJsDialog
+            ).apply {
                 loadUrl(initialUrl)
                 onWebViewCreated(this)
             }
         }
     )
+}
+
+private fun abrirEnNavegadorExterno(context: Context, url: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+    } catch (_: Exception) {
+    }
 }
 
 private fun normalizarUrl(raw: String): String {

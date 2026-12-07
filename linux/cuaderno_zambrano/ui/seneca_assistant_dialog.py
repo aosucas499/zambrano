@@ -5,15 +5,17 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QBrush, QColor, QFont, QGuiApplication
+from PySide6.QtCore import QObject, Qt, QUrl
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -26,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import seneca_assistant
+from .. import seneca_assistant, seneca_bridge
 from ..models import ActividadEvaluacion, Alumno, CriterioEvaluacion, NotaEvaluacion
 from ..seneca_assistant import (
     CRITERIO_TODOS,
@@ -36,16 +38,64 @@ from ..seneca_assistant import (
     FormatoNotaSeneca,
     SenecaVolcadoResultado,
 )
+from ..seneca_bridge import SenecaBridgeServer
+
+CHROME_LINUX_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 try:
-    from PySide6.QtWebEngineCore import QWebEngineProfile
+    from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
     from PySide6.QtWebEngineWidgets import QWebEngineView
 
     HAS_WEBENGINE = True
 except Exception:
+    QWebEnginePage = None  # type: ignore[assignment]
     QWebEngineProfile = None  # type: ignore[assignment]
+    QWebEngineSettings = None  # type: ignore[assignment]
     QWebEngineView = None  # type: ignore[assignment]
     HAS_WEBENGINE = False
+
+
+if HAS_WEBENGINE:
+
+    class SenecaWebEnginePage(QWebEnginePage):
+        """QWebEnginePage con soporte completo de ventanas emergentes 2FA y diálogos JS."""
+
+        def __init__(self, profile: QWebEngineProfile, parent: QObject | None = None, owner_dialog: "SenecaAssistantDialog | None" = None):
+            super().__init__(profile, parent)
+            self._owner_dialog = owner_dialog
+
+        def createWindow(self, _win_type: QWebEnginePage.WebWindowType) -> QWebEnginePage:  # type: ignore[override]
+            if self._owner_dialog is not None:
+                return self._owner_dialog.abrir_popup_web(self.profile())
+            return super().createWindow(_win_type)
+
+        def javaScriptAlert(self, _security_origin: QUrl, msg: str) -> None:
+            parent_w = self._owner_dialog if self._owner_dialog is not None else None
+            QMessageBox.information(parent_w, "Aviso de Séneca", msg)
+
+        def javaScriptConfirm(self, _security_origin: QUrl, msg: str) -> bool:
+            parent_w = self._owner_dialog if self._owner_dialog is not None else None
+            resp = QMessageBox.question(
+                parent_w,
+                "Confirmación de Séneca",
+                msg,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            return resp == QMessageBox.StandardButton.Yes
+
+        def javaScriptPrompt(self, _security_origin: QUrl, msg: str, default_value: str) -> tuple[bool, str]:
+            parent_w = self._owner_dialog if self._owner_dialog is not None else None
+            text, ok = QInputDialog.getText(
+                parent_w,
+                "Entrada requerida por Séneca",
+                msg,
+                text=default_value,
+            )
+            return bool(ok), text
 
 
 class SenecaAssistantDialog(QDialog):
@@ -74,9 +124,13 @@ class SenecaAssistantDialog(QDialog):
         self._filas_actuales: list[AlumnoNotaVolcado] = []
         self._criterios_act_actual: list[str] = []
         self._ultimo_resultado: SenecaVolcadoResultado | None = None
+        self._popup_dialogs: list[QDialog] = []
+
+        self.bridge = SenecaBridgeServer()
+        self._bridge_ok = self.bridge.start()
 
         self.setWindowTitle("Asistente Web de Volcado al Cuaderno de Séneca")
-        self.resize(1320, 840)
+        self.resize(1340, 860)
 
         root_lay = QVBoxLayout(self)
         root_lay.setContentsMargins(12, 12, 12, 12)
@@ -93,7 +147,7 @@ class SenecaAssistantDialog(QDialog):
             f"{sda_lbl} · {area} · {grupo or 'Todos'}"
         )
         lbl_tip = QLabel(
-            "Inicia sesión en Séneca, abre tu actividad o calificación criterial y pulsa 'Volcar notas en esta pantalla'."
+            "Usa el visor integrado o tu navegador habitual (Chrome / Firefox) mediante el puente local."
         )
         lbl_tip.setStyleSheet("color:#475569; font-size:12px;")
         col_hdr = QVBoxLayout()
@@ -107,13 +161,13 @@ class SenecaAssistantDialog(QDialog):
         hdr_lay.addWidget(self.btn_toggle_panel)
         root_lay.addWidget(hdr)
 
-        # Divisor principal: Panel Izquierdo (Controles + Preview) | Panel Derecho (Navegador)
+        # Divisor principal: Panel Izquierdo (Controles + Preview + Puente) | Panel Derecho (Navegador)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
         self.left_panel = QFrame()
         self.left_panel.setProperty("class", "card")
-        self.left_panel.setMinimumWidth(330)
-        self.left_panel.setMaximumWidth(460)
+        self.left_panel.setMinimumWidth(345)
+        self.left_panel.setMaximumWidth(470)
         l_lay = QVBoxLayout(self.left_panel)
         l_lay.setContentsMargins(12, 12, 12, 12)
         l_lay.setSpacing(8)
@@ -139,7 +193,7 @@ class SenecaAssistantDialog(QDialog):
         self.cmb_formato = QComboBox()
         for fmt in FormatoNotaSeneca:
             self.cmb_formato.addItem(fmt.etiqueta, fmt)
-        self.cmb_formato.setCurrentIndex(0)  # Coma (8,5) por defecto
+        self.cmb_formato.setCurrentIndex(0)
         self.cmb_formato.currentIndexChanged.connect(self._refrescar_preview)
         row_fmt.addWidget(self.cmb_formato, 1)
         l_lay.addLayout(row_fmt)
@@ -150,6 +204,7 @@ class SenecaAssistantDialog(QDialog):
         self.cmb_columna.addItem("Auto (cabecera o única)", 0)
         for i in range(1, 9):
             self.cmb_columna.addItem(f"Columna {i}", i)
+        self.cmb_columna.currentIndexChanged.connect(self._sincronizar_bridge)
         row_col.addWidget(self.cmb_columna, 1)
         l_lay.addLayout(row_col)
 
@@ -169,7 +224,7 @@ class SenecaAssistantDialog(QDialog):
 
         self.btn_volcar = QPushButton("🚀 Volcar notas en esta pantalla")
         self.btn_volcar.setProperty("class", "primaryBtn")
-        self.btn_volcar.setMinimumHeight(42)
+        self.btn_volcar.setMinimumHeight(40)
         self.btn_volcar.clicked.connect(self._volcar_en_web)
         l_lay.addWidget(self.btn_volcar)
 
@@ -178,22 +233,53 @@ class SenecaAssistantDialog(QDialog):
         self.lbl_estado_volcado.hide()
         l_lay.addWidget(self.lbl_estado_volcado)
 
-        # Respaldo para navegador externo (Chrome / Firefox con certificado digital)
-        lbl_ext = QLabel("¿Usas certificado digital en Chrome o Firefox?")
-        lbl_ext.setStyleSheet("color:#64748B; font-size:11px; margin-top:4px;")
-        l_lay.addWidget(lbl_ext)
+        # Sección Puente Chrome / Firefox
+        bridge_box = QFrame()
+        bridge_box.setStyleSheet(
+            "QFrame { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; }"
+        )
+        b_lay = QVBoxLayout(bridge_box)
+        b_lay.setContentsMargins(10, 8, 10, 8)
+        b_lay.setSpacing(6)
+
+        self.lbl_bridge_status = QLabel()
+        self.lbl_bridge_status.setWordWrap(True)
+        if self._bridge_ok:
+            self.lbl_bridge_status.setText(
+                f"<span style='color:#166534; font-weight:600;'>🟢 Puente Chrome / Firefox activo</span> "
+                f"<span style='color:#475569; font-size:11px;'>(127.0.0.1:{self.bridge.actual_port})</span>"
+            )
+        else:
+            self.lbl_bridge_status.setText(
+                f"<span style='color:#92400E; font-weight:600;'>🟠 Puerto {self.bridge.port} ocupado</span> "
+                "<span style='color:#475569; font-size:11px;'>Puedes usar Copiar columna / script JS.</span>"
+            )
+        b_lay.addWidget(self.lbl_bridge_status)
+
+        row_browser = QHBoxLayout()
+        self.btn_open_external = QPushButton("🌐 Abrir Séneca fuera")
+        self.btn_open_external.setProperty("class", "outlinedBtn")
+        self.btn_open_external.clicked.connect(self._abrir_en_navegador_externo)
+        self.btn_export_ext = QPushButton("🧩 Extensión Chrome/Firefox")
+        self.btn_export_ext.setProperty("class", "outlinedBtn")
+        self.btn_export_ext.clicked.connect(self._guardar_extension_zip)
+        row_browser.addWidget(self.btn_open_external)
+        row_browser.addWidget(self.btn_export_ext)
+        b_lay.addLayout(row_browser)
 
         row_ext = QHBoxLayout()
         self.btn_copy_col = QPushButton("📋 Copiar columna")
         self.btn_copy_col.setProperty("class", "outlinedBtn")
         self.btn_copy_col.clicked.connect(self._copiar_columna)
-        self.btn_copy_js = QPushButton("🧩 Copiar script JS")
+        self.btn_copy_js = QPushButton("JS Consola F12")
         self.btn_copy_js.setProperty("class", "outlinedBtn")
         self.btn_copy_js.setToolTip("Copia el script para pegarlo en la consola F12 de Chrome/Firefox")
         self.btn_copy_js.clicked.connect(self._copiar_script_externo)
         row_ext.addWidget(self.btn_copy_col)
         row_ext.addWidget(self.btn_copy_js)
-        l_lay.addLayout(row_ext)
+        b_lay.addLayout(row_ext)
+
+        l_lay.addWidget(bridge_box)
 
         # Panel Derecho: Navegador QtWebEngine integrado
         right_panel = QFrame()
@@ -231,17 +317,49 @@ class SenecaAssistantDialog(QDialog):
         self.progress.hide()
         r_lay.addWidget(self.progress)
 
+        self.error_banner = QFrame()
+        self.error_banner.setStyleSheet(
+            "QFrame { background:#FEE2E2; border:1px solid #FECACA; border-radius:6px; }"
+        )
+        eb_lay = QHBoxLayout(self.error_banner)
+        eb_lay.setContentsMargins(10, 6, 10, 6)
+        self.lbl_web_error = QLabel("No se pudo cargar esta página de Séneca.")
+        self.lbl_web_error.setStyleSheet("color:#991B1B; font-size:12px; border:none;")
+        self.lbl_web_error.setWordWrap(True)
+        btn_retry_web = QPushButton("Reintentar")
+        btn_retry_web.setProperty("class", "outlinedBtn")
+        btn_retry_web.clicked.connect(self._reintentar_carga)
+        btn_open_ext_banner = QPushButton("Abrir en navegador")
+        btn_open_ext_banner.setProperty("class", "outlinedBtn")
+        btn_open_ext_banner.clicked.connect(self._abrir_en_navegador_externo)
+        eb_lay.addWidget(self.lbl_web_error, 1)
+        eb_lay.addWidget(btn_retry_web)
+        eb_lay.addWidget(btn_open_ext_banner)
+        self.error_banner.hide()
+        r_lay.addWidget(self.error_banner)
+
         if HAS_WEBENGINE:
-            profile_dir = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "cuaderno-zambrano" / "web_profile"
+            profile_dir = (
+                Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+                / "cuaderno-zambrano"
+                / "web_profile"
+            )
             profile_dir.mkdir(parents=True, exist_ok=True)
             self.web_profile = QWebEngineProfile("CuadernoZambranoSeneca", self)
             self.web_profile.setPersistentStoragePath(str(profile_dir))
             self.web_profile.setCachePath(str(profile_dir / "cache"))
+            self.web_profile.setPersistentCookiesPolicy(
+                QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+            )
+            self.web_profile.setHttpUserAgent(CHROME_LINUX_UA)
 
             self.web_view = QWebEngineView(self)
-            from PySide6.QtWebEngineCore import QWebEnginePage
+            self.web_page = SenecaWebEnginePage(self.web_profile, self.web_view, owner_dialog=self)
+            settings = self.web_page.settings()
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
 
-            self.web_page = QWebEnginePage(self.web_profile, self.web_view)
             self.web_view.setPage(self.web_page)
             self.web_view.urlChanged.connect(self._on_url_changed)
             self.web_view.loadProgress.connect(self._on_load_progress)
@@ -258,8 +376,8 @@ class SenecaAssistantDialog(QDialog):
             self.btn_volcar.setEnabled(False)
             lbl_no_web = QLabel(
                 "<h3>Motor web QtWebEngine no disponible en este entorno</h3>"
-                "<p>Puedes usar igualmente <b>Copiar columna</b> o <b>Copiar script JS</b> "
-                "para volcar las notas directamente en Chrome o Firefox.</p>"
+                "<p>Pulsa <b>Abrir Séneca fuera</b> e instala <b>Extensión Chrome/Firefox</b> "
+                "para volcar tus notas en tu navegador habitual.</p>"
             )
             lbl_no_web.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl_no_web.setWordWrap(True)
@@ -269,10 +387,49 @@ class SenecaAssistantDialog(QDialog):
         self.splitter.addWidget(right_panel)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([360, 940])
+        self.splitter.setSizes([370, 950])
         root_lay.addWidget(self.splitter, 1)
 
         self._on_actividad_changed()
+
+    def abrir_popup_web(self, profile: QWebEngineProfile) -> QWebEnginePage:
+        popup = QDialog(self)
+        popup.setWindowTitle("Verificación / Ventana emergente de Séneca")
+        popup.resize(620, 740)
+        lay = QVBoxLayout(popup)
+        lay.setContentsMargins(6, 6, 6, 6)
+
+        popup_view = QWebEngineView(popup)
+        popup_page = SenecaWebEnginePage(profile, popup_view, owner_dialog=self)
+        s = popup_page.settings()
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        popup_view.setPage(popup_page)
+        popup_page.windowCloseRequested.connect(popup.close)
+        lay.addWidget(popup_view, 1)
+
+        self._popup_dialogs.append(popup)
+        popup.finished.connect(lambda _r, d=popup: self._popup_dialogs.remove(d) if d in self._popup_dialogs else None)
+        popup.show()
+        return popup_page
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001
+        self._detener_servicios()
+        super().closeEvent(event)
+
+    def done(self, r: int) -> None:
+        self._detener_servicios()
+        super().done(r)
+
+    def _detener_servicios(self) -> None:
+        for popup in list(self._popup_dialogs):
+            try:
+                popup.close()
+            except Exception:
+                pass
+        self._popup_dialogs.clear()
+        self.bridge.stop()
 
     def _toggle_panel(self) -> None:
         visible = not self.left_panel.isVisible()
@@ -327,6 +484,7 @@ class SenecaAssistantDialog(QDialog):
             self.btn_volcar.setEnabled(False)
             self.btn_copy_col.setEnabled(False)
             self.btn_copy_js.setEnabled(False)
+            self._sincronizar_bridge()
             return
 
         self._filas_actuales = seneca_assistant.construir_filas_volcado(
@@ -370,15 +528,60 @@ class SenecaAssistantDialog(QDialog):
                 it_val.setForeground(QBrush(QColor("#94A3B8")))
             self.preview_table.setItem(idx, 1, it_val)
 
+        self._sincronizar_bridge()
+
+    def _sincronizar_bridge(self) -> None:
+        act = self._actividad_actual()
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        fmt = self.cmb_formato.currentData() or FormatoNotaSeneca.COMA
+        col_idx = int(self.cmb_columna.currentData() or 0)
+        if act is None:
+            self.bridge.update_payload({}, {"conNota": 0, "formato": fmt.etiqueta})
+            return
+
+        if crit_sel == CRITERIO_TODOS:
+            con_nota = sum(
+                1 for f in self._filas_actuales
+                if any(f.notas_por_criterio.get(c) for c in self._criterios_act_actual)
+            )
+        else:
+            con_nota = sum(1 for f in self._filas_actuales if f.notas_por_criterio.get(crit_sel))
+
+        payload = seneca_assistant.construir_payload_dict(
+            filas=self._filas_actuales,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=crit_sel,
+            criterios_actividad=self._criterios_act_actual,
+            columna_indice=col_idx,
+            mostrar_toast_en_pagina=True,
+        )
+        self.bridge.update_payload(
+            payload,
+            {
+                "conNota": con_nota,
+                "formato": fmt.etiqueta,
+                "unidadSda": self.unidad_sda,
+                "area": self.area,
+                "grupo": self.grupo,
+            },
+        )
+
     def _navegar_url(self) -> None:
         if not self.web_view:
             return
+        self.error_banner.hide()
         raw = self.txt_url.text().strip()
         if not raw:
             raw = URL_SENECA_PORTAL
         elif not raw.startswith(("http://", "https://")):
             raw = "https://" + raw
         self.web_view.setUrl(QUrl(raw))
+
+    def _reintentar_carga(self) -> None:
+        if not self.web_view:
+            return
+        self.error_banner.hide()
+        self.web_view.reload()
 
     def _on_url_changed(self, qurl: QUrl) -> None:
         self.txt_url.setText(qurl.toString())
@@ -390,8 +593,52 @@ class SenecaAssistantDialog(QDialog):
         else:
             self.progress.hide()
 
-    def _on_load_finished(self, _ok: bool) -> None:
+    def _on_load_finished(self, ok: bool) -> None:
         self.progress.hide()
+        if ok:
+            self.error_banner.hide()
+        else:
+            self.lbl_web_error.setText(
+                f"No se pudo cargar {self.txt_url.text()}. Puedes reintentar o abrir Séneca en tu navegador externo."
+            )
+            self.error_banner.show()
+
+    def _abrir_en_navegador_externo(self) -> None:
+        url = self.txt_url.text().strip() or URL_SENECA_PORTAL
+        if not url.startswith(("http://", "https://")):
+            url = URL_SENECA_PORTAL
+        QDesktopServices.openUrl(QUrl(url))
+        self.on_toast("Abriendo Séneca en tu navegador habitual")
+
+    def _guardar_extension_zip(self) -> None:
+        sugerido = str(Path.home() / "cuaderno-zambrano-puente-seneca.zip")
+        dest_str, _ = QFileDialog.getSaveFileName(
+            self,
+            "Guardar extensión para Chrome / Firefox",
+            sugerido,
+            "Archivo ZIP (*.zip)",
+        )
+        if not dest_str:
+            return
+        try:
+            dest = seneca_bridge.exportar_extension_zip(dest_str)
+        except Exception as exc:
+            QMessageBox.critical(self, "Error al exportar extensión", f"No se pudo generar el ZIP:\n{exc}")
+            return
+
+        QMessageBox.information(
+            self,
+            "Extensión Puente Séneca exportada",
+            f"Extensión guardada en:\n{dest}\n\n"
+            "• En Chrome / Chromium / Brave:\n"
+            "  1. Descomprime el ZIP en una carpeta.\n"
+            "  2. Abre chrome://extensions y activa 'Modo de desarrollador'.\n"
+            "  3. Pulsa 'Cargar descomprimida' y elige la carpeta.\n\n"
+            "• En Mozilla Firefox:\n"
+            "  1. Abre about:debugging#/runtime/this-firefox\n"
+            "  2. Pulsa 'Cargar complemento temporal...' y selecciona directamente este archivo .zip.\n\n"
+            "Después entra en Séneca con tu navegador, abre la actividad y pulsa el icono de la extensión mientras esta ventana esté abierta.",
+        )
 
     def _volcar_en_web(self) -> None:
         act = self._actividad_actual()

@@ -4,6 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.request
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -11,10 +13,11 @@ LINUX_ROOT = Path(__file__).resolve().parent.parent
 if str(LINUX_ROOT) not in sys.path:
     sys.path.insert(0, str(LINUX_ROOT))
 
-from cuaderno_zambrano import backup_manager, csv_parser, exporters, seneca_assistant
+from cuaderno_zambrano import backup_manager, csv_parser, exporters, seneca_assistant, seneca_bridge
 from cuaderno_zambrano.database import DatabaseManager
 from cuaderno_zambrano.models import ActividadEvaluacion
 from cuaderno_zambrano.seneca_assistant import FormatoNotaSeneca
+from cuaderno_zambrano.seneca_bridge import SenecaBridgeServer
 
 
 class CoreTests(unittest.TestCase):
@@ -400,6 +403,70 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(parsed.ok)
         self.assertEqual(parsed.rellenados, 1)
         self.assertEqual(parsed.filas_tabla_detectadas, 10)
+        self.assertEqual(seneca_assistant.URL_SENECA_PORTAL, "https://seneca.juntadeandalucia.es")
+
+    def test_puente_local_seneca_y_extension_chrome_firefox(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1 = criterios[0].codigo
+
+        act = ActividadEvaluacion(
+            nombre="Lectura Puente",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1], alumnos)
+        al = alumnos[0]
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: 9.2})
+        filas = seneca_assistant.construir_filas_volcado(
+            alumnos, act, [cod1], self.db.get_todas_notas_directo(), FormatoNotaSeneca.COMA
+        )
+        payload = seneca_assistant.construir_payload_dict(
+            filas=filas,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=cod1,
+            criterios_actividad=[cod1],
+            columna_indice=2,
+            mostrar_toast_en_pagina=True,
+        )
+
+        srv = SenecaBridgeServer(port=0)
+        self.assertTrue(srv.start())
+        try:
+            srv.update_payload(payload, {"conNota": 1, "formato": "Coma (8,5)"})
+            with urllib.request.urlopen(f"{srv.base_url}/status", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
+                status_data = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(status_data["ok"])
+                self.assertEqual(status_data["meta"]["conNota"], 1)
+
+            with urllib.request.urlopen(f"{srv.base_url}/payload.json", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                payload_data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(payload_data["payload"]["actividadNombre"], "Lectura Puente")
+                self.assertEqual(payload_data["payload"]["columnaIndice"], 2)
+                al_entry = next(a for a in payload_data["payload"]["alumnos"] if a["nombreSeneca"] == al.nombre_seneca)
+                self.assertEqual(al_entry["notas"][cod1], "9,2")
+        finally:
+            srv.stop()
+        self.assertFalse(srv.is_running)
+
+        zip_out = Path(self.tmp_dir.name) / "ext_test.zip"
+        seneca_bridge.exportar_extension_zip(zip_out)
+        self.assertTrue(zip_out.exists())
+        with zipfile.ZipFile(zip_out, "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("manifest.json", names)
+            self.assertIn("popup.html", names)
+            self.assertIn("popup.js", names)
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            self.assertEqual(manifest["manifest_version"], 3)
+            self.assertIn("gecko", manifest["browser_specific_settings"])
 
 
 if __name__ == "__main__":
