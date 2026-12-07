@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.CriterioEvaluacion
@@ -76,6 +77,29 @@ interface EvaluacionDao {
     @Query("DELETE FROM notas_evaluacion")
     suspend fun deleteAllNotas()
 
-    @Query("DELETE FROM notas_evaluacion WHERE alumnoNombre = :alumnoNombre AND actividadId = :actividadId AND criterioCodigo = :criterioCodigo")
+    @Query("DELETE FROM notas_evaluacion WHERE LOWER(alumnoNombre) = LOWER(:alumnoNombre) AND actividadId = :actividadId AND criterioCodigo = :criterioCodigo")
     suspend fun deleteNota(alumnoNombre: String, actividadId: Long, criterioCodigo: String)
+
+    @Query(
+        """
+        DELETE FROM notas_evaluacion
+        WHERE id NOT IN (
+            SELECT MAX(id)
+            FROM notas_evaluacion
+            GROUP BY LOWER(alumnoNombre), actividadId, criterioCodigo
+        )
+        """
+    )
+    suspend fun deduplicarNotas()
+
+    @Transaction
+    suspend fun guardarNotasUnicas(notas: List<NotaEvaluacion>) {
+        notas.forEach { n ->
+            deleteNota(n.alumnoNombre, n.actividadId, n.criterioCodigo)
+        }
+        val notasConValor = notas.filter { it.valor != null }
+        if (notasConValor.isNotEmpty()) {
+            insertOrUpdateNotas(notasConValor)
+        }
+    }
 }

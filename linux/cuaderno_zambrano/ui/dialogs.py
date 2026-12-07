@@ -538,9 +538,16 @@ class CalificarAlumnoDialog(QDialog):
         lbl_act.setStyleSheet("color:#1565C0; font-weight:600;")
         layout.addWidget(lbl_act)
 
-        lbl_help = QLabel("Introduce notas de 1 a 10 (escribe 0 o deja en blanco para quitar la nota):")
+        row_help = QHBoxLayout()
+        lbl_help = QLabel("Notas de 1 a 10 (0, vacío o Limpiar borra la nota):")
         lbl_help.setStyleSheet("color:#64748B; font-size:12px;")
-        layout.addWidget(lbl_help)
+        lbl_help.setWordWrap(True)
+        btn_clear_all = QPushButton("Limpiar todas")
+        btn_clear_all.setProperty("class", "dangerBtn")
+        btn_clear_all.clicked.connect(self._limpiar_todas)
+        row_help.addWidget(lbl_help, 1)
+        row_help.addWidget(btn_clear_all)
+        layout.addLayout(row_help)
 
         try:
             codigos = json.loads(actividad.criteriosCodigosJson)
@@ -562,20 +569,25 @@ class CalificarAlumnoDialog(QDialog):
             lbl_c.setWordWrap(True)
             form.addWidget(lbl_c)
 
-            existente = next(
-                (
-                    n for n in notas_actuales
-                    if n.alumnoNombre.lower() == alumno.nombreCompleto.lower()
-                    and n.actividadId == actividad.id
-                    and n.criterioCodigo == cod
-                ),
-                None,
-            )
+            coincidentes = [
+                n for n in notas_actuales
+                if n.alumnoNombre.lower() == alumno.nombreCompleto.lower()
+                and n.actividadId == actividad.id
+                and n.criterioCodigo == cod
+            ]
+            existente = max(coincidentes, key=lambda n: n.id) if coincidentes else None
+
+            row_input = QHBoxLayout()
             edt = QLineEdit()
             edt.setPlaceholderText("Nota (1.0 - 10.0)")
             if existente and existente.valor is not None:
                 edt.setText(f"{existente.valor:.1f}")
-            form.addWidget(edt)
+            btn_clear = QPushButton("Limpiar")
+            btn_clear.setProperty("class", "outlinedBtn")
+            btn_clear.clicked.connect(lambda _=False, e=edt: e.clear())
+            row_input.addWidget(edt, 1)
+            row_input.addWidget(btn_clear)
+            form.addLayout(row_input)
             self.inputs[cod] = edt
 
         scroll.setWidget(cont)
@@ -587,6 +599,10 @@ class CalificarAlumnoDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _limpiar_todas(self) -> None:
+        for edt in self.inputs.values():
+            edt.clear()
 
     def get_notas(self) -> dict[str, Optional[float]]:
         resultado: dict[str, Optional[float]] = {}

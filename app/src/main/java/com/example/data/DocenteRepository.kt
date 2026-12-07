@@ -313,6 +313,8 @@ class DocenteRepository(
                 e.printStackTrace()
             }
         }
+        // Saneamiento automático de notas duplicadas heredadas al iniciar
+        evaluacionDao.deduplicarNotas()
     }
 
     fun getCriteriosPorCurso(curso: String): Flow<List<CriterioEvaluacion>> =
@@ -372,7 +374,7 @@ class DocenteRepository(
                 valor = valor
             )
         }
-        evaluacionDao.insertOrUpdateNotas(notasAGuardar)
+        evaluacionDao.guardarNotasUnicas(notasAGuardar)
     }
 
     suspend fun eliminarActividad(actividadId: Long) = withContext(Dispatchers.IO) {
@@ -477,7 +479,10 @@ class DocenteRepository(
         if (diarios.isNotEmpty()) diarioDao.insertAll(diarios)
         if (conductas.isNotEmpty()) conductaDao.insertAll(conductas)
         if (actividades.isNotEmpty()) evaluacionDao.insertActividades(actividades)
-        if (notas.isNotEmpty()) evaluacionDao.insertOrUpdateNotas(notas)
+        if (notas.isNotEmpty()) {
+            evaluacionDao.insertOrUpdateNotas(notas)
+            evaluacionDao.deduplicarNotas()
+        }
     }
 }
 

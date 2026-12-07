@@ -245,6 +245,107 @@ class CoreTests(unittest.TestCase):
         self.assertIn("PROGRAMACIÓN DOCENTE - 23/11/2026", wsp)
         self.assertIn("Cuaderno de Zambrano", wsp)
 
+    def test_reemplazar_y_borrar_notas_sin_duplicar(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1, cod2 = criterios[0].codigo, criterios[1].codigo
+
+        act = ActividadEvaluacion(
+            nombre="Taller de Lectura",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1, cod2]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1, cod2], alumnos)
+        al = alumnos[0]
+
+        # Primera calificación
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: 8.0, cod2: 7.0})
+        # Reemplazar primera y borrar segunda (None)
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: 9.5, cod2: None})
+
+        notas_al = [
+            n for n in self.db.get_todas_notas_directo()
+            if n.alumnoNombre.lower() == al.nombreCompleto.lower() and n.actividadId == act.id
+        ]
+        self.assertEqual(len(notas_al), 1)
+        self.assertEqual(notas_al[0].criterioCodigo, cod1)
+        self.assertEqual(notas_al[0].valor, 9.5)
+
+        tsv, _ = exporters.construir_datos_seneca_sda(alumnos, [act], self.db.get_todas_notas_directo())
+        self.assertIn(f"{al.nombre_seneca}\t9.5", tsv)
+        self.assertNotIn("8.0", tsv)
+        self.assertNotIn("7.0", tsv)
+
+        # Borrar también la restante
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: None, cod2: None})
+        notas_al_vacio = [
+            n for n in self.db.get_todas_notas_directo()
+            if n.alumnoNombre.lower() == al.nombreCompleto.lower() and n.actividadId == act.id
+        ]
+        self.assertEqual(len(notas_al_vacio), 0)
+        tsv_vacio, _ = exporters.construir_datos_seneca_sda(alumnos, [act], self.db.get_todas_notas_directo())
+        self.assertIn(f"{al.nombre_seneca}\t—", tsv_vacio)
+
+    def test_deduplicar_notas_al_restaurar_copia_legacy(self) -> None:
+        legacy_backup = {
+            "version": 1,
+            "app": "Cuaderno de Zambrano",
+            "fechaExportacion": "2026-12-01T10:00:00",
+            "alumnos": [
+                {
+                    "id": 1,
+                    "nie": "111",
+                    "nombreCompleto": "Ruiz Díaz, Mario",
+                    "primerApellido": "Ruiz",
+                    "segundoApellido": "Díaz",
+                    "nombre": "Mario",
+                    "curso": "3º Primaria",
+                    "unidad": "3ºA",
+                    "unidadNormalizada": "3A",
+                    "telefonoUrgencia": "",
+                    "email": "",
+                }
+            ],
+            "companeros": [],
+            "horario": [],
+            "diario": [],
+            "conducta": [],
+            "actividades": [
+                {
+                    "id": 10,
+                    "nombre": "Control 1",
+                    "area": "Matemáticas",
+                    "curso": "3º",
+                    "grupo": "3ºA",
+                    "unidadSda": "SA1",
+                    "criteriosCodigosJson": '["1.1.a","1.2.a"]',
+                    "fechaCreacion": 1762700000000,
+                }
+            ],
+            "notas": [
+                {"id": 1, "alumnoNombre": "Ruiz Díaz, Mario", "actividadId": 10, "area": "Matemáticas", "curso": "3º", "grupo": "3ºA", "unidadSda": "SA1", "criterioCodigo": "1.1.a", "valor": 6.0},
+                {"id": 2, "alumnoNombre": "Ruiz Díaz, Mario", "actividadId": 10, "area": "Matemáticas", "curso": "3º", "grupo": "3ºA", "unidadSda": "SA1", "criterioCodigo": "1.1.a", "valor": 9.0},
+                {"id": 3, "alumnoNombre": "Ruiz Díaz, Mario", "actividadId": 10, "area": "Matemáticas", "curso": "3º", "grupo": "3ºA", "unidadSda": "SA1", "criterioCodigo": "1.2.a", "valor": 5.0},
+                {"id": 4, "alumnoNombre": "Ruiz Díaz, Mario", "actividadId": 10, "area": "Matemáticas", "curso": "3º", "grupo": "3ºA", "unidadSda": "SA1", "criterioCodigo": "1.2.a", "valor": None},
+            ],
+            "configuracion": [{"clave": "bd_inicializada", "valor": "true"}],
+        }
+        in_file = Path(self.tmp_dir.name) / "legacy.json"
+        in_file.write_text(json.dumps(legacy_backup, ensure_ascii=False), encoding="utf-8")
+
+        backup_manager.restaurar_copia_seguridad(self.db, in_file)
+        notas = self.db.get_todas_notas_directo()
+        self.assertEqual(len(notas), 2)
+        por_criterio = {n.criterioCodigo: n for n in notas}
+        self.assertEqual(por_criterio["1.1.a"].id, 2)
+        self.assertEqual(por_criterio["1.1.a"].valor, 9.0)
+        self.assertEqual(por_criterio["1.2.a"].id, 4)
+        self.assertIsNone(por_criterio["1.2.a"].valor)
+
 
 if __name__ == "__main__":
     unittest.main()

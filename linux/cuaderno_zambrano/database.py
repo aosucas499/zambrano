@@ -174,6 +174,7 @@ class DatabaseManager:
                     self._insert_companeros(fictional_seeder.get_claustro_ejemplo())
                 self.set_config("bd_inicializada", "true")
         self.asegurar_criterios_precargados()
+        self.deduplicar_notas()
 
     def asegurar_criterios_precargados(self) -> int:
         count = self.conn.execute("SELECT COUNT(*) FROM criterios_evaluacion").fetchone()[0]
@@ -666,24 +667,35 @@ class DatabaseManager:
             self.conn.execute("DELETE FROM notas_evaluacion WHERE actividadId = ?", (actividad_id,))
             self.conn.execute("DELETE FROM actividades_evaluacion WHERE id = ?", (actividad_id,))
 
+    def deduplicar_notas(self) -> None:
+        with self.conn:
+            self._deduplicar_notas_en_conexion()
+
+    def _deduplicar_notas_en_conexion(self) -> None:
+        self.conn.execute(
+            """
+            DELETE FROM notas_evaluacion
+            WHERE id NOT IN (
+                SELECT MAX(id)
+                FROM notas_evaluacion
+                GROUP BY LOWER(alumnoNombre), actividadId, criterioCodigo
+            )
+            """
+        )
+
     def guardar_calificaciones_alumno(
         self, alumno_nombre: str, actividad: ActividadEvaluacion, nuevas_notas: dict[str, Optional[float]]
     ) -> None:
         with self.conn:
             for criterio, valor in nuevas_notas.items():
-                row = self.conn.execute(
+                self.conn.execute(
                     """
-                    SELECT id FROM notas_evaluacion
+                    DELETE FROM notas_evaluacion
                     WHERE LOWER(alumnoNombre) = LOWER(?) AND actividadId = ? AND criterioCodigo = ?
                     """,
                     (alumno_nombre, actividad.id, criterio),
-                ).fetchone()
-                if row:
-                    self.conn.execute(
-                        "UPDATE notas_evaluacion SET valor = ? WHERE id = ?",
-                        (valor, row["id"]),
-                    )
-                else:
+                )
+                if valor is not None:
                     self.conn.execute(
                         """
                         INSERT INTO notas_evaluacion (alumnoNombre, actividadId, area, curso, grupo, unidadSda, criterioCodigo, valor)
@@ -758,6 +770,7 @@ class DatabaseManager:
                 self._insert_actividades(actividades, preserve_ids=True)
             if notas:
                 self._insert_notas(notas, preserve_ids=True)
+                self._deduplicar_notas_en_conexion()
 
         self.asegurar_criterios_precargados()
 
