@@ -48,6 +48,7 @@ import com.example.ui.components.CrearActividadDialog
 import com.example.ui.components.EditClaseDialog
 import com.example.ui.components.EditHorarioSlotDialog
 import com.example.ui.components.GestionActividadesDialog
+import com.example.ui.components.SenecaWebAssistantDialog
 import com.example.ui.screens.AlumnosScreen
 import com.example.ui.screens.DiarioScreen
 import com.example.ui.screens.ResumenScreen
@@ -268,6 +269,7 @@ class MainActivity : ComponentActivity() {
                                 onEliminarActividad = { id, nom -> viewModel.eliminarActividad(id, nom) },
                                 onCalificarAlumno = { alu, act -> viewModel.abrirCalificacion(alu, act) },
                                 onExportarSeneca = { viewModel.exportarSdaSeneca(context) },
+                                onAbrirAsistenteSeneca = { viewModel.abrirAsistenteSenecaWeb() },
                                 onExportarPdfGlobal = { viewModel.exportarPdfGlobal(context) },
                                 onAbrirGestionActividades = { viewModel.abrirGestionActividadesDialog() },
                                 onBusquedaCompaneroChanged = { viewModel.setBusquedaCompaneros(it) },
@@ -361,6 +363,21 @@ class MainActivity : ComponentActivity() {
                                 actividades = todasLasActividades,
                                 onEliminarActividad = { id, nom -> viewModel.eliminarActividad(id, nom) },
                                 onDismiss = { viewModel.cerrarGestionActividadesDialog() }
+                            )
+                        }
+
+                        // Asistente Web integrado para volcar notas al Cuaderno de Séneca
+                        if (uiState.mostrarAsistenteSenecaWeb) {
+                            SenecaWebAssistantDialog(
+                                unidadSda = uiState.evaluacionUnidadSda,
+                                area = uiState.evaluacionAreaSeleccionada,
+                                grupo = uiState.evaluacionCursoSeleccionado,
+                                alumnos = alumnosEvaluacion,
+                                actividades = actividadesEvaluacion,
+                                criteriosCatalogo = criteriosEvaluacion,
+                                notas = notasEvaluacion,
+                                onMensaje = { msg -> viewModel.mostrarMensaje(msg) },
+                                onDismiss = { viewModel.cerrarAsistenteSenecaWeb() }
                             )
                         }
                     }

@@ -111,6 +111,7 @@ fun ResumenScreen(
     onEliminarActividad: (Long, String) -> Unit,
     onCalificarAlumno: (Alumno, ActividadEvaluacion) -> Unit,
     onExportarSeneca: () -> Unit,
+    onAbrirAsistenteSeneca: () -> Unit,
     onExportarPdfGlobal: () -> Unit,
     onAbrirGestionActividades: () -> Unit,
     onBusquedaCompaneroChanged: (String) -> Unit,
@@ -215,6 +216,7 @@ fun ResumenScreen(
                     onEliminarActividad = onEliminarActividad,
                     onCalificarAlumno = onCalificarAlumno,
                     onExportarSeneca = onExportarSeneca,
+                    onAbrirAsistenteSeneca = onAbrirAsistenteSeneca,
                     onExportarPdfGlobal = onExportarPdfGlobal,
                     onAbrirGestionActividades = onAbrirGestionActividades,
                     onIrAImportarArchivos = { pestanaActual = 2 }

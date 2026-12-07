@@ -16,3 +16,9 @@
 local.properties
 .env
 debug.keystore
+__pycache__/
+*.py[cod]
+linux/build/
+linux/dist/
+linux/.venv/
+*.AppImage

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -89,6 +90,7 @@ fun SeccionEvaluacion(
     onEliminarActividad: (Long, String) -> Unit,
     onCalificarAlumno: (Alumno, ActividadEvaluacion) -> Unit,
     onExportarSeneca: () -> Unit,
+    onAbrirAsistenteSeneca: () -> Unit,
     onExportarPdfGlobal: () -> Unit,
     onAbrirGestionActividades: () -> Unit,
     onIrAImportarArchivos: () -> Unit,
@@ -318,34 +320,50 @@ fun SeccionEvaluacion(
                         }
                     }
                 } else {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Button(
-                            onClick = onAbrirNuevaActividad,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .testTag("btn_nueva_actividad")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            val nombreSdaLimpio = unidadSda.replace("SA", "SdA ")
-                            Text("Nueva Actividad en $nombreSdaLimpio", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Button(
+                                onClick = onAbrirNuevaActividad,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_nueva_actividad")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val nombreSdaLimpio = unidadSda.replace("SA", "SdA ")
+                                Text("Nueva en $nombreSdaLimpio", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
+                            Button(
+                                onClick = onAbrirAsistenteSeneca,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_asistente_seneca_web")
+                            ) {
+                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Volcar en Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
 
-                        Button(
+                        OutlinedButton(
                             onClick = onExportarSeneca,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
                             modifier = Modifier
-                                .weight(0.9f)
+                                .fillMaxWidth()
                                 .testTag("btn_exportar_seneca")
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Copiar Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Copiar tabla / Exportar CSV Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

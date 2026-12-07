@@ -11,9 +11,10 @@ LINUX_ROOT = Path(__file__).resolve().parent.parent
 if str(LINUX_ROOT) not in sys.path:
     sys.path.insert(0, str(LINUX_ROOT))
 
-from cuaderno_zambrano import backup_manager, csv_parser, exporters
+from cuaderno_zambrano import backup_manager, csv_parser, exporters, seneca_assistant
 from cuaderno_zambrano.database import DatabaseManager
 from cuaderno_zambrano.models import ActividadEvaluacion
+from cuaderno_zambrano.seneca_assistant import FormatoNotaSeneca
 
 
 class CoreTests(unittest.TestCase):
@@ -345,6 +346,60 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(por_criterio["1.1.a"].valor, 9.0)
         self.assertEqual(por_criterio["1.2.a"].id, 4)
         self.assertIsNone(por_criterio["1.2.a"].valor)
+
+    def test_asistente_web_seneca_formato_y_script(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1, cod2 = criterios[0].codigo, criterios[1].codigo
+
+        act = ActividadEvaluacion(
+            nombre="Exposición Oral",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1, cod2]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1, cod2], alumnos)
+        al = alumnos[0]
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: 8.5, cod2: 6.4})
+        notas = self.db.get_todas_notas_directo()
+
+        filas_coma = seneca_assistant.construir_filas_volcado(
+            alumnos, act, [cod1, cod2], notas, FormatoNotaSeneca.COMA
+        )
+        fila_al = next(f for f in filas_coma if f.alumno.id == al.id)
+        self.assertEqual(fila_al.notas_por_criterio[cod1], "8,5")
+        self.assertEqual(fila_al.notas_por_criterio[cod2], "6,4")
+
+        filas_entero = seneca_assistant.construir_filas_volcado(
+            alumnos, act, [cod1, cod2], notas, FormatoNotaSeneca.ENTERO
+        )
+        fila_ent = next(f for f in filas_entero if f.alumno.id == al.id)
+        self.assertEqual(fila_ent.notas_por_criterio[cod1], "8")
+        self.assertEqual(fila_ent.notas_por_criterio[cod2], "6")
+
+        col_txt = seneca_assistant.construir_texto_columna_criterio(filas_coma, cod1, [cod1, cod2])
+        self.assertIn(f"{al.nombre_seneca}\t8,5", col_txt)
+
+        js = seneca_assistant.generar_script_volcado(
+            filas=filas_coma,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=cod1,
+            criterios_actividad=[cod1, cod2],
+            columna_indice=1,
+            mostrar_toast_en_pagina=True,
+        )
+        self.assertIn("8,5", js)
+        self.assertIn(al.nombre_seneca, js)
+
+        parsed = seneca_assistant.parsear_resultado_volcado(
+            '{"ok": true, "totalConNota": 1, "rellenados": 1, "sinNotaLocal": 9, "noEncontrados": [], "multiplesColumnas": false, "maxColumnasDetectadas": 1, "filasTablaDetectadas": 10}'
+        )
+        self.assertTrue(parsed.ok)
+        self.assertEqual(parsed.rellenados, 1)
+        self.assertEqual(parsed.filas_tabla_detectadas, 10)
 
 
 if __name__ == "__main__":

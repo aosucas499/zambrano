@@ -1,0 +1,192 @@
+name: Build & Release (APK + AppImage)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    name: Compilar APK Android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configurar caché de Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restaurar firma debug compatible
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          chmod +x gradlew
+
+      - name: Ejecutar pruebas unitarias Android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Compilar APK debug
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/Cuaderno_de_Zambrano.apk
+
+      - name: Subir artefacto APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets/Cuaderno_de_Zambrano.apk
+          if-no-files-found: error
+
+  build-linux-appimage:
+    name: Compilar AppImage Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias del sistema para Qt6, QtWebEngine y PyInstaller
+        run: |
+          sudo apt-get update
+          ASOUND_PKG=$(apt-cache show libasound2t64 >/dev/null 2>&1 && echo libasound2t64 || echo libasound2)
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 \
+            libgl1 \
+            libxkbcommon-x11-0 \
+            libxcb-cursor0 \
+            libxcb-icccm4 \
+            libxcb-image0 \
+            libxcb-keysyms1 \
+            libxcb-randr0 \
+            libxcb-render-util0 \
+            libxcb-shape0 \
+            libxcb-xinerama0 \
+            libnss3 \
+            libnspr4 \
+            libatk1.0-0 \
+            libatk-bridge2.0-0 \
+            libcups2 \
+            libdrm2 \
+            libgbm1 \
+            libxcomposite1 \
+            libxdamage1 \
+            libxfixes3 \
+            libxrandr2 \
+            libxtst6 \
+            libxshmfence1 \
+            "${ASOUND_PKG}" \
+            libfontconfig1 \
+            libdbus-1-3 \
+            curl \
+            file
+
+      - name: Ejecutar pruebas y empaquetar AppImage
+        run: |
+          chmod +x linux/packaging/build_appimage.sh linux/packaging/AppRun
+          ./linux/packaging/build_appimage.sh
+          test -f linux/Cuaderno_de_Zambrano-x86_64.AppImage
+
+      - name: Subir artefacto AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: linux/Cuaderno_de_Zambrano-x86_64.AppImage
+          if-no-files-found: error
+
+  publish-release:
+    name: Publicar Release Continua (latest)
+    needs: [build-android, build-linux-appimage]
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Descargar artefacto APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: dist-release
+
+      - name: Descargar artefacto AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist-release
+
+      - name: Actualizar etiqueta y release continua latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "${GITHUB_SHA}"
+          git push origin refs/tags/latest --force
+
+          cd dist-release
+          sha256sum Cuaderno_de_Zambrano.apk Cuaderno_de_Zambrano-x86_64.AppImage > SHA256SUMS.txt
+          ls -lh
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          RELEASE_TITLE="Cuaderno de Zambrano (Última compilación)"
+          printf '%s\n' \
+            "Compilación automática generada tras el commit \`${SHORT_SHA}\` (${BUILD_DATE})." \
+            "" \
+            "### Descargas incluidas" \
+            "- **Android (APK debug compatible):** \`Cuaderno_de_Zambrano.apk\`" \
+            "- **Linux Desktop x86_64 (AppImage):** \`Cuaderno_de_Zambrano-x86_64.AppImage\`" \
+            "- **Verificación SHA-256:** \`SHA256SUMS.txt\`" \
+            "" \
+            "> Para ejecutar en Linux: \`chmod +x Cuaderno_de_Zambrano-x86_64.AppImage && ./Cuaderno_de_Zambrano-x86_64.AppImage\`" \
+            > RELEASE_NOTES.md
+
+          if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload latest \
+              Cuaderno_de_Zambrano.apk \
+              Cuaderno_de_Zambrano-x86_64.AppImage \
+              SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+            gh release edit latest \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file RELEASE_NOTES.md \
+              --latest
+          else
+            gh release create latest \
+              Cuaderno_de_Zambrano.apk \
+              Cuaderno_de_Zambrano-x86_64.AppImage \
+              SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file RELEASE_NOTES.md \
+              --latest
+          fi

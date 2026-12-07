@@ -27,6 +27,7 @@ from .. import csv_parser, exporters
 from ..database import DatabaseManager
 from ..models import ActividadEvaluacion, Alumno
 from .dialogs import CalificarAlumnoDialog, CrearActividadDialog, GestionActividadesDialog
+from .seneca_assistant_dialog import SenecaAssistantDialog
 
 
 class EvaluacionView(QWidget):
@@ -117,10 +118,14 @@ class EvaluacionView(QWidget):
         self.btn_nueva_act = QPushButton("+ Nueva Actividad")
         self.btn_nueva_act.setProperty("class", "primaryBtn")
         self.btn_nueva_act.clicked.connect(self._abrir_nueva_actividad)
+        btn_seneca_web = QPushButton("🌐 Volcar en Séneca")
+        btn_seneca_web.setProperty("class", "tealBtn")
+        btn_seneca_web.clicked.connect(self._abrir_asistente_seneca)
         btn_seneca = QPushButton("📋 Copiar Séneca / Exportar CSV")
         btn_seneca.setProperty("class", "amberBtn")
         btn_seneca.clicked.connect(self._exportar_seneca)
         bs_lay.addWidget(self.btn_nueva_act)
+        bs_lay.addWidget(btn_seneca_web)
         bs_lay.addWidget(btn_seneca)
         bs_lay.addStretch()
         f_lay.addWidget(self.bar_sda)
@@ -422,6 +427,24 @@ class EvaluacionView(QWidget):
         dlg = GestionActividadesDialog(
             self.db,
             on_deleted=lambda msg: (self._render_contenido(), self.on_toast(msg)),
+            parent=self,
+        )
+        dlg.exec()
+
+    def _abrir_asistente_seneca(self):
+        alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
+        actividades = self.db.get_actividades_sda(self.unidad_sda, self.grupo_seleccionado, self.area_seleccionada)
+        criterios = self.db.get_todos_criterios()
+        notas = self.db.get_todas_notas_directo()
+        dlg = SenecaAssistantDialog(
+            unidad_sda=self.unidad_sda,
+            area=self.area_seleccionada,
+            grupo=self.grupo_seleccionado,
+            alumnos=alumnos,
+            actividades=actividades,
+            criterios_catalogo=criterios,
+            notas=notas,
+            on_toast=self.on_toast,
             parent=self,
         )
         dlg.exec()

@@ -75,6 +75,7 @@ data class DocenteUiState(
     val evaluacionAreaSeleccionada: String = "",
     val mostrarDialogoNuevaActividad: Boolean = false,
     val mostrarGestionActividadesDialog: Boolean = false,
+    val mostrarAsistenteSenecaWeb: Boolean = false,
     val actividadParaCalificar: ActividadEvaluacion? = null,
     val alumnoParaCalificar: Alumno? = null,
     val asignacionesUnidadesAreas: Map<String, Set<String>> = emptyMap(),
@@ -944,6 +945,18 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
 
     fun cerrarGestionActividadesDialog() {
         _uiState.value = _uiState.value.copy(mostrarGestionActividadesDialog = false)
+    }
+
+    fun abrirAsistenteSenecaWeb() {
+        _uiState.value = _uiState.value.copy(mostrarAsistenteSenecaWeb = true)
+    }
+
+    fun cerrarAsistenteSenecaWeb() {
+        _uiState.value = _uiState.value.copy(mostrarAsistenteSenecaWeb = false)
+    }
+
+    fun mostrarMensaje(mensaje: String) {
+        _uiState.value = _uiState.value.copy(snackbarMensaje = mensaje)
     }
 
     fun exportarSdaSeneca(context: Context) {

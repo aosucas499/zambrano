@@ -30,6 +30,8 @@ pyinstaller \
   --distpath "${DIST_DIR}" \
   --add-data "${LINUX_DIR}/cuaderno_zambrano/assets:assets" \
   --hidden-import "PySide6.QtPrintSupport" \
+  --hidden-import "PySide6.QtWebEngineWidgets" \
+  --hidden-import "PySide6.QtWebEngineCore" \
   "${LINUX_DIR}/cuaderno_zambrano/main.py"
 
 echo "==> 4. Ensamblando estructura AppDir"
@@ -50,7 +52,7 @@ if [ -z "${APPIMAGETOOL_BIN}" ]; then
   APPIMAGETOOL_BIN="${TOOLS_DIR}/appimagetool-${ARCH}.AppImage"
   if [ ! -f "${APPIMAGETOOL_BIN}" ]; then
     echo "Descargando appimagetool para ${ARCH}..."
-    curl -L -o "${APPIMAGETOOL_BIN}" \
+    curl -fsSL --retry 3 -o "${APPIMAGETOOL_BIN}" \
       "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
     chmod +x "${APPIMAGETOOL_BIN}"
   fi

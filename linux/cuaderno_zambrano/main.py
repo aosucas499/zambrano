@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
+
+# Permite ejecutar QtWebEngine de forma portable dentro de AppImage en cualquier distro Linux
+os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 
 # Permite ejecutar tanto como paquete (-m cuaderno_zambrano.main) como script directo
 if __package__ in (None, ""):
