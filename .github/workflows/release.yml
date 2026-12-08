@@ -51,11 +51,22 @@ jobs:
       - name: Configurar caché de Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Restaurar firma debug compatible
+      - name: Restaurar o generar firma debug compatible
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
+          ls -lh debug.keystore
           chmod +x gradlew
 
       - name: Ejecutar pruebas unitarias y compilar APK debug
