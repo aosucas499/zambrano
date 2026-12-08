@@ -46,6 +46,7 @@ jobs:
             yes | "${SDKMGR}" --sdk_root="${SDK_DIR}" --licenses >/dev/null 2>&1 || true
             "${SDKMGR}" --sdk_root="${SDK_DIR}" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools" || true
           fi
+          ls -la "${SDK_DIR}/platforms" || true
 
       - name: Configurar caché de Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -61,8 +62,10 @@ jobs:
         run: |
           ./gradlew :app:testDebugUnitTest :app:assembleDebug \
             --no-daemon \
+            --no-configuration-cache \
+            --stacktrace \
             --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8"
           mkdir -p release-assets
           cp app/build/outputs/apk/debug/app-debug.apk release-assets/Cuaderno_de_Zambrano.apk
 
