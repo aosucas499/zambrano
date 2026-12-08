@@ -35,12 +35,13 @@ pyinstaller \
   "${LINUX_DIR}/cuaderno_zambrano/main.py"
 
 echo "==> 4. Ensamblando estructura AppDir"
-mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
+mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/metainfo" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 cp -r "${DIST_DIR}/cuaderno-zambrano/"* "${APPDIR}/usr/bin/"
 cp "${SCRIPT_DIR}/AppRun" "${APPDIR}/AppRun"
 chmod +x "${APPDIR}/AppRun"
 cp "${SCRIPT_DIR}/cuaderno-zambrano.desktop" "${APPDIR}/cuaderno-zambrano.desktop"
 cp "${SCRIPT_DIR}/cuaderno-zambrano.desktop" "${APPDIR}/usr/share/applications/cuaderno-zambrano.desktop"
+cp "${SCRIPT_DIR}/cuaderno-zambrano.appdata.xml" "${APPDIR}/usr/share/metainfo/cuaderno-zambrano.appdata.xml"
 cp "${LINUX_DIR}/cuaderno_zambrano/assets/cuaderno_zambrano.png" "${APPDIR}/cuaderno-zambrano.png"
 cp "${LINUX_DIR}/cuaderno_zambrano/assets/cuaderno_zambrano.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/cuaderno-zambrano.png"
 
