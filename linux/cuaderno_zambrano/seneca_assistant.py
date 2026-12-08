@@ -24,6 +24,17 @@ class FormatoNotaSeneca(str, Enum):
             return "Punto (8.5)"
         return "Entero (9)"
 
+    @classmethod
+    def desde_valor(cls, raw: object) -> "FormatoNotaSeneca":
+        if isinstance(raw, cls):
+            return raw
+        if raw is None:
+            return cls.COMA
+        try:
+            return cls(str(raw).strip().upper())
+        except ValueError:
+            return cls.COMA
+
 
 @dataclass
 class AlumnoNotaVolcado:
@@ -45,10 +56,11 @@ class SenecaVolcadoResultado:
     mensaje_error: str = ""
 
 
-def formatear_nota(valor: float, formato: FormatoNotaSeneca) -> str:
-    if formato == FormatoNotaSeneca.COMA:
+def formatear_nota(valor: float, formato: FormatoNotaSeneca | str) -> str:
+    fmt = FormatoNotaSeneca.desde_valor(formato)
+    if fmt == FormatoNotaSeneca.COMA:
         return f"{valor:.1f}".replace(".", ",")
-    if formato == FormatoNotaSeneca.PUNTO:
+    if fmt == FormatoNotaSeneca.PUNTO:
         return f"{valor:.1f}"
     entero = max(1, min(10, int(round(valor))))
     return str(entero)
@@ -66,8 +78,9 @@ def construir_filas_volcado(
     actividad: ActividadEvaluacion,
     criterios_actividad: list[str],
     notas: list[NotaEvaluacion],
-    formato: FormatoNotaSeneca,
+    formato: FormatoNotaSeneca | str,
 ) -> list[AlumnoNotaVolcado]:
+    fmt = FormatoNotaSeneca.desde_valor(formato)
     ordenados = ordenar_alumnos_seneca(alumnos)
     resultado: list[AlumnoNotaVolcado] = []
     for al in ordenados:
@@ -82,7 +95,7 @@ def construir_filas_volcado(
             ]
             reciente = max(coincidentes, key=lambda n: n.id) if coincidentes else None
             if reciente and reciente.valor is not None:
-                notas_map[cod] = formatear_nota(float(reciente.valor), formato)
+                notas_map[cod] = formatear_nota(float(reciente.valor), fmt)
         resultado.append(
             AlumnoNotaVolcado(
                 alumno=al,

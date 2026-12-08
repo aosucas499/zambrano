@@ -192,7 +192,7 @@ class SenecaAssistantDialog(QDialog):
         row_fmt.addWidget(QLabel("<b>Formato:</b>"))
         self.cmb_formato = QComboBox()
         for fmt in FormatoNotaSeneca:
-            self.cmb_formato.addItem(fmt.etiqueta, fmt)
+            self.cmb_formato.addItem(fmt.etiqueta, fmt.value)
         self.cmb_formato.setCurrentIndex(0)
         self.cmb_formato.currentIndexChanged.connect(self._refrescar_preview)
         row_fmt.addWidget(self.cmb_formato, 1)
@@ -451,6 +451,9 @@ class SenecaAssistantDialog(QDialog):
                 return act
         return self.actividades[0] if self.actividades else None
 
+    def _formato_actual(self) -> FormatoNotaSeneca:
+        return FormatoNotaSeneca.desde_valor(self.cmb_formato.currentData())
+
     def _on_actividad_changed(self) -> None:
         act = self._actividad_actual()
         self.cmb_criterio.blockSignals(True)
@@ -475,7 +478,7 @@ class SenecaAssistantDialog(QDialog):
     def _refrescar_preview(self) -> None:
         act = self._actividad_actual()
         crit_sel = str(self.cmb_criterio.currentData() or "")
-        fmt = self.cmb_formato.currentData() or FormatoNotaSeneca.COMA
+        fmt = self._formato_actual()
         self.cmb_columna.setEnabled(crit_sel != CRITERIO_TODOS)
 
         if crit_sel == CRITERIO_TODOS:
@@ -512,7 +515,7 @@ class SenecaAssistantDialog(QDialog):
             con_nota = sum(1 for f in self._filas_actuales if f.notas_por_criterio.get(crit_sel))
 
         self.lbl_resumen_notas.setText(f"{con_nota} / {len(self._filas_actuales)} alumnos con nota lista")
-        self.btn_volcar.setEnabled(HAS_WEBENGINE and con_nota > 0)
+        self.btn_volcar.setEnabled((self.web_view is not None) and con_nota > 0)
         self.btn_copy_col.setEnabled(bool(self._filas_actuales))
         self.btn_copy_js.setEnabled(con_nota > 0)
 
@@ -541,7 +544,7 @@ class SenecaAssistantDialog(QDialog):
     def _sincronizar_bridge(self) -> None:
         act = self._actividad_actual()
         crit_sel = str(self.cmb_criterio.currentData() or "")
-        fmt = self.cmb_formato.currentData() or FormatoNotaSeneca.COMA
+        fmt = self._formato_actual()
         col_idx = int(self.cmb_columna.currentData() or 0)
         if act is None:
             self.bridge.update_payload({}, {"conNota": 0, "formato": fmt.etiqueta})

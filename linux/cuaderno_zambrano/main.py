@@ -10,6 +10,7 @@ from pathlib import Path
 os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
 os.environ.setdefault("QT_XCB_GL_INTEGRATION", "none")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
+os.environ.setdefault("QSG_RHI_BACKEND", "software")
 os.environ.setdefault("QT_OPENGL", "software")
 os.environ.setdefault(
     "QTWEBENGINE_CHROMIUM_FLAGS",
@@ -34,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+    try:
+        from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
+
+        QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
+    except Exception:
+        pass
     app = QApplication(sys.argv)
     app.setApplicationName("Cuaderno de Zambrano")
     app.setOrganizationName("CuadernoZambrano")

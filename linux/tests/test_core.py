@@ -468,6 +468,16 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(manifest["manifest_version"], 3)
             self.assertIn("gecko", manifest["browser_specific_settings"])
 
+    def test_formato_nota_desde_valor_string_y_enum(self) -> None:
+        self.assertEqual(FormatoNotaSeneca.desde_valor("COMA"), FormatoNotaSeneca.COMA)
+        self.assertEqual(FormatoNotaSeneca.desde_valor("punto"), FormatoNotaSeneca.PUNTO)
+        self.assertEqual(FormatoNotaSeneca.desde_valor("ENTERO"), FormatoNotaSeneca.ENTERO)
+        self.assertEqual(FormatoNotaSeneca.desde_valor("desconocido"), FormatoNotaSeneca.COMA)
+        self.assertEqual(FormatoNotaSeneca.desde_valor(None), FormatoNotaSeneca.COMA)
+        self.assertEqual(FormatoNotaSeneca.desde_valor("PUNTO").etiqueta, "Punto (8.5)")
+        self.assertEqual(seneca_assistant.formatear_nota(8.5, "PUNTO"), "8.5")
+        self.assertEqual(seneca_assistant.formatear_nota(8.6, "ENTERO"), "9")
+
 
 if __name__ == "__main__":
     unittest.main()
