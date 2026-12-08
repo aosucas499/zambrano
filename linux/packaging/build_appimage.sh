@@ -34,6 +34,19 @@ pyinstaller \
   --hidden-import "PySide6.QtWebEngineCore" \
   "${LINUX_DIR}/cuaderno_zambrano/main.py"
 
+echo "==> 3b. Excluyendo librerías gráficas y C++ del sistema anfitrión"
+find "${DIST_DIR}/cuaderno-zambrano" \( -type f -o -type l \) \( \
+  -name "libstdc++.so*" -o \
+  -name "libgcc_s.so*" -o \
+  -name "libdrm*.so*" -o \
+  -name "libGL.so*" -o \
+  -name "libGLX*.so*" -o \
+  -name "libEGL*.so*" -o \
+  -name "libGLdispatch.so*" -o \
+  -name "libOpenGL.so*" -o \
+  -name "libgbm.so*" \
+\) -delete
+
 echo "==> 4. Ensamblando estructura AppDir"
 mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 cp -r "${DIST_DIR}/cuaderno-zambrano/"* "${APPDIR}/usr/bin/"

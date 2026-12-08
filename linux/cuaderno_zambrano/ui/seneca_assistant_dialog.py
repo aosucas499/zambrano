@@ -338,46 +338,54 @@ class SenecaAssistantDialog(QDialog):
         self.error_banner.hide()
         r_lay.addWidget(self.error_banner)
 
+        self.web_view = None
+        web_init_error: str | None = None
         if HAS_WEBENGINE:
-            profile_dir = (
-                Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-                / "cuaderno-zambrano"
-                / "web_profile"
-            )
-            profile_dir.mkdir(parents=True, exist_ok=True)
-            self.web_profile = QWebEngineProfile("CuadernoZambranoSeneca", self)
-            self.web_profile.setPersistentStoragePath(str(profile_dir))
-            self.web_profile.setCachePath(str(profile_dir / "cache"))
-            self.web_profile.setPersistentCookiesPolicy(
-                QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
-            )
-            self.web_profile.setHttpUserAgent(CHROME_LINUX_UA)
+            try:
+                profile_dir = (
+                    Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+                    / "cuaderno-zambrano"
+                    / "web_profile"
+                )
+                profile_dir.mkdir(parents=True, exist_ok=True)
+                self.web_profile = QWebEngineProfile("CuadernoZambranoSeneca", self)
+                self.web_profile.setPersistentStoragePath(str(profile_dir))
+                self.web_profile.setCachePath(str(profile_dir / "cache"))
+                self.web_profile.setPersistentCookiesPolicy(
+                    QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+                )
+                self.web_profile.setHttpUserAgent(CHROME_LINUX_UA)
 
-            self.web_view = QWebEngineView(self)
-            self.web_page = SenecaWebEnginePage(self.web_profile, self.web_view, owner_dialog=self)
-            settings = self.web_page.settings()
-            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
-            settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+                self.web_view = QWebEngineView(self)
+                self.web_page = SenecaWebEnginePage(self.web_profile, self.web_view, owner_dialog=self)
+                settings = self.web_page.settings()
+                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
 
-            self.web_view.setPage(self.web_page)
-            self.web_view.urlChanged.connect(self._on_url_changed)
-            self.web_view.loadProgress.connect(self._on_load_progress)
-            self.web_view.loadFinished.connect(self._on_load_finished)
-            self.btn_back.clicked.connect(self.web_view.back)
-            self.btn_fwd.clicked.connect(self.web_view.forward)
-            self.btn_reload.clicked.connect(self.web_view.reload)
-            self.btn_home_seneca.clicked.connect(lambda: self.web_view.setUrl(QUrl(URL_SENECA_PORTAL)))
-            self.btn_home_docente.clicked.connect(lambda: self.web_view.setUrl(QUrl(URL_PORTAL_DOCENTE)))
-            self.web_view.setUrl(QUrl(URL_SENECA_PORTAL))
-            r_lay.addWidget(self.web_view, 1)
-        else:
-            self.web_view = None
+                self.web_view.setPage(self.web_page)
+                self.web_view.urlChanged.connect(self._on_url_changed)
+                self.web_view.loadProgress.connect(self._on_load_progress)
+                self.web_view.loadFinished.connect(self._on_load_finished)
+                self.web_page.renderProcessTerminated.connect(self._on_render_process_terminated)
+                self.btn_back.clicked.connect(self.web_view.back)
+                self.btn_fwd.clicked.connect(self.web_view.forward)
+                self.btn_reload.clicked.connect(self.web_view.reload)
+                self.btn_home_seneca.clicked.connect(lambda: self.web_view.setUrl(QUrl(URL_SENECA_PORTAL)))
+                self.btn_home_docente.clicked.connect(lambda: self.web_view.setUrl(QUrl(URL_PORTAL_DOCENTE)))
+                self.web_view.setUrl(QUrl(URL_SENECA_PORTAL))
+                r_lay.addWidget(self.web_view, 1)
+            except Exception as exc:
+                self.web_view = None
+                web_init_error = str(exc)
+
+        if self.web_view is None:
             self.btn_volcar.setEnabled(False)
+            detalle = f"<p style='color:#64748B; font-size:12px;'>Detalle: {web_init_error}</p>" if web_init_error else ""
             lbl_no_web = QLabel(
                 "<h3>Motor web QtWebEngine no disponible en este entorno</h3>"
                 "<p>Pulsa <b>Abrir Séneca fuera</b> e instala <b>Extensión Chrome/Firefox</b> "
-                "para volcar tus notas en tu navegador habitual.</p>"
+                "para volcar tus notas en tu navegador habitual.</p>" + detalle
             )
             lbl_no_web.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl_no_web.setWordWrap(True)
@@ -602,6 +610,13 @@ class SenecaAssistantDialog(QDialog):
                 f"No se pudo cargar {self.txt_url.text()}. Puedes reintentar o abrir Séneca en tu navegador externo."
             )
             self.error_banner.show()
+
+    def _on_render_process_terminated(self, _status, exit_code: int) -> None:  # noqa: ANN001
+        self.progress.hide()
+        self.lbl_web_error.setText(
+            f"El visor integrado se detuvo (código {exit_code}). Pulsa Reintentar o usa Abrir en navegador."
+        )
+        self.error_banner.show()
 
     def _abrir_en_navegador_externo(self) -> None:
         url = self.txt_url.text().strip() or URL_SENECA_PORTAL
