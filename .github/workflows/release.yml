@@ -32,6 +32,21 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar Android SDK 36.1 y aceptar licencias
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          mkdir -p "${SDK_DIR}/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "${SDK_DIR}/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "${SDK_DIR}/licenses/android-sdk-preview-license"
+          SDKMGR="$(command -v sdkmanager || find "${SDK_DIR}" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "${SDKMGR}" ]; then
+            yes | "${SDKMGR}" --licenses >/dev/null || true
+            "${SDKMGR}" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+          fi
+
       - name: Configurar caché de Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -43,11 +58,11 @@ jobs:
           chmod +x gradlew
 
       - name: Ejecutar pruebas unitarias Android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Compilar APK debug
         run: |
-          ./gradlew :app:assembleDebug --no-daemon
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
           mkdir -p release-assets
           cp app/build/outputs/apk/debug/app-debug.apk release-assets/Cuaderno_de_Zambrano.apk
 
@@ -126,9 +141,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout del repositorio
-        uses: actions/checkout@v4
-
       - name: Descargar artefacto APK
         uses: actions/download-artifact@v4
         with:
@@ -145,11 +157,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f latest "${GITHUB_SHA}"
-          git push origin refs/tags/latest --force
-
           cd dist-release
           sha256sum Cuaderno_de_Zambrano.apk Cuaderno_de_Zambrano-x86_64.AppImage > SHA256SUMS.txt
           ls -lh
@@ -169,6 +176,8 @@ jobs:
             > RELEASE_NOTES.md
 
           if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+              -f sha="${GITHUB_SHA}" -F force=true >/dev/null 2>&1 || true
             gh release upload latest \
               Cuaderno_de_Zambrano.apk \
               Cuaderno_de_Zambrano-x86_64.AppImage \
@@ -186,6 +195,7 @@ jobs:
               Cuaderno_de_Zambrano-x86_64.AppImage \
               SHA256SUMS.txt \
               --repo "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
               --title "${RELEASE_TITLE}" \
               --notes-file RELEASE_NOTES.md \
               --latest

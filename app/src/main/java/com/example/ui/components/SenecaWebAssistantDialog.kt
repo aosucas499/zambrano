@@ -7,13 +7,19 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Message
+import android.view.MotionEvent
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -33,7 +39,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -85,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,8 +106,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
 import com.example.data.model.CriterioEvaluacion
@@ -158,8 +163,10 @@ fun SenecaWebAssistantDialog(
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var progressCarga by remember { mutableIntStateOf(0) }
+    var webViewSeed by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var popupWebView by remember { mutableStateOf<WebView?>(null) }
+    var popupUrlTexto by remember { mutableStateOf("") }
     var modoEscritorio by remember { mutableStateOf(false) }
     var errorCargaWeb by remember { mutableStateOf<String?>(null) }
     var jsDialogState by remember { mutableStateOf<SenecaJsDialogState?>(null) }
@@ -212,449 +219,481 @@ fun SenecaWebAssistantDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        BackHandler {
-            val popup = popupWebView
-            val wv = webViewRef
-            when {
-                popup != null && popup.canGoBack() -> popup.goBack()
-                popup != null -> {
-                    popup.destroy()
-                    popupWebView = null
-                }
-                wv != null && wv.canGoBack() -> wv.goBack()
-                else -> onDismiss()
+    BackHandler {
+        val popup = popupWebView
+        val wv = webViewRef
+        when {
+            popup != null && popup.canGoBack() -> popup.goBack()
+            popup != null -> {
+                popup.destroy()
+                popupWebView = null
+                popupUrlTexto = ""
             }
+            wv != null && wv.canGoBack() -> wv.goBack()
+            else -> onDismiss()
         }
+    }
 
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding(),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // --- 1. CABECERA DEL ASISTENTE ---
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    tonalElevation = 2.dp
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // --- 1. CABECERA DEL ASISTENTE ---
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                tonalElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
+                    Icon(
+                        imageVector = Icons.Default.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Asistente Web de Séneca",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${unidadSda.replace("SA", "SdA ")} · $area · ${grupo.ifBlank { "Grupo" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { panelControlesAbierto = !panelControlesAbierto },
+                        modifier = Modifier.testTag("btn_toggle_panel_seneca")
+                    ) {
+                        Icon(
+                            imageVector = if (panelControlesAbierto) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (panelControlesAbierto) "Ocultar opciones" else "Mostrar opciones"
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("btn_cerrar_asistente_seneca")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cerrar asistente de Séneca"
+                        )
+                    }
+                }
+            }
+
+            // --- 2. PANEL PLEGABLE DE CONFIGURACIÓN DE VOLCADO ---
+            AnimatedVisibility(visible = panelControlesAbierto) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        if (actividades.isEmpty()) {
                             Text(
-                                text = "Asistente Web de Séneca",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "No hay actividades creadas en esta SdA todavía. Crea una actividad y califica al alumnado antes de volcar en Séneca.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
                             )
-                            Text(
-                                text = "${unidadSda.replace("SA", "SdA ")} · $area · ${grupo.ifBlank { "Grupo" }}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(
-                            onClick = { panelControlesAbierto = !panelControlesAbierto },
-                            modifier = Modifier.testTag("btn_toggle_panel_seneca")
-                        ) {
-                            Icon(
-                                imageVector = if (panelControlesAbierto) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = if (panelControlesAbierto) "Ocultar opciones" else "Mostrar opciones"
-                            )
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("btn_cerrar_asistente_seneca")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Cerrar asistente de Séneca"
-                            )
-                        }
-                    }
-                }
-
-                // --- 2. PANEL PLEGABLE DE CONFIGURACIÓN DE VOLCADO ---
-                AnimatedVisibility(visible = panelControlesAbierto) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (actividades.isEmpty()) {
-                                Text(
-                                    text = "No hay actividades creadas en esta SdA todavía. Crea una actividad y califica al alumnado antes de volcar en Séneca.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            } else {
-                                // Selectores Actividad + Criterio
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        } else {
+                            // Selectores Actividad + Criterio
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ExposedDropdownMenuBox(
+                                    expanded = expandedActividad,
+                                    onExpandedChange = { expandedActividad = it },
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    ExposedDropdownMenuBox(
-                                        expanded = expandedActividad,
-                                        onExpandedChange = { expandedActividad = it },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = actividadActual?.nombre ?: "",
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            label = { Text("Actividad") },
-                                            trailingIcon = {
-                                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedActividad)
-                                            },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier
-                                                .menuAnchor()
-                                                .fillMaxWidth()
-                                        )
-                                        ExposedDropdownMenu(
-                                            expanded = expandedActividad,
-                                            onDismissRequest = { expandedActividad = false }
-                                        ) {
-                                            actividades.forEach { act ->
-                                                DropdownMenuItem(
-                                                    text = { Text(act.nombre) },
-                                                    onClick = {
-                                                        actividadSeleccionadaId = act.id
-                                                        expandedActividad = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    ExposedDropdownMenuBox(
-                                        expanded = expandedCriterio,
-                                        onExpandedChange = { expandedCriterio = it },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        val labelCriterio = if (criterioSeleccionado == SenecaWebAssistantHelper.CRITERIO_TODOS) {
-                                            "Todos (${criteriosActividad.size})"
-                                        } else {
-                                            criterioSeleccionado
-                                        }
-                                        OutlinedTextField(
-                                            value = labelCriterio,
-                                            onValueChange = {},
-                                            readOnly = true,
-                                            label = { Text("Criterio") },
-                                            trailingIcon = {
-                                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCriterio)
-                                            },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier
-                                                .menuAnchor()
-                                                .fillMaxWidth()
-                                        )
-                                        ExposedDropdownMenu(
-                                            expanded = expandedCriterio,
-                                            onDismissRequest = { expandedCriterio = false }
-                                        ) {
-                                            criteriosActividad.forEach { cod ->
-                                                val desc = critDescMap[cod].orEmpty()
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Column {
-                                                            Text(cod, fontWeight = FontWeight.Bold)
-                                                            if (desc.isNotBlank()) {
-                                                                Text(
-                                                                    text = desc,
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    maxLines = 2,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                            }
-                                                        }
-                                                    },
-                                                    onClick = {
-                                                        criterioSeleccionado = cod
-                                                        expandedCriterio = false
-                                                    }
-                                                )
-                                            }
-                                            if (criteriosActividad.size > 1) {
-                                                HorizontalDivider()
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            "Todos los criterios (por columnas)",
-                                                            fontWeight = FontWeight.SemiBold
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        criterioSeleccionado = SenecaWebAssistantHelper.CRITERIO_TODOS
-                                                        expandedCriterio = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Formato numérico + Columna destino
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Formato:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold
+                                    OutlinedTextField(
+                                        value = actividadActual?.nombre ?: "",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Actividad") },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedActividad)
+                                        },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier
+                                            .menuAnchor()
+                                            .fillMaxWidth()
                                     )
-                                    FormatoNotaSeneca.entries.forEach { fmt ->
-                                        FilterChip(
-                                            selected = formatoSeleccionado == fmt,
-                                            onClick = { formatoSeleccionado = fmt },
-                                            label = { Text(fmt.etiqueta, style = MaterialTheme.typography.labelSmall) }
-                                        )
-                                    }
-                                    if (criterioSeleccionado != SenecaWebAssistantHelper.CRITERIO_TODOS) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Columna:",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        (0..6).forEach { col ->
-                                            FilterChip(
-                                                selected = columnaIndice == col,
-                                                onClick = { columnaIndice = col },
-                                                label = {
-                                                    Text(
-                                                        if (col == 0) "Auto" else "$col",
-                                                        style = MaterialTheme.typography.labelSmall
-                                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = expandedActividad,
+                                        onDismissRequest = { expandedActividad = false }
+                                    ) {
+                                        actividades.forEach { act ->
+                                            DropdownMenuItem(
+                                                text = { Text(act.nombre) },
+                                                onClick = {
+                                                    actividadSeleccionadaId = act.id
+                                                    expandedActividad = false
                                                 }
                                             )
                                         }
                                     }
                                 }
 
-                                // Resumen + acciones secundarias (Vista previa / Copiar columna / Copiar script)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                ExposedDropdownMenuBox(
+                                    expanded = expandedCriterio,
+                                    onExpandedChange = { expandedCriterio = it },
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(
-                                        text = "$conNotaCount / ${filasVolcado.size} alumnos con nota",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.weight(1f)
+                                    val labelCriterio = if (criterioSeleccionado == SenecaWebAssistantHelper.CRITERIO_TODOS) {
+                                        "Todos (${criteriosActividad.size})"
+                                    } else {
+                                        criterioSeleccionado
+                                    }
+                                    OutlinedTextField(
+                                        value = labelCriterio,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Criterio") },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCriterio)
+                                        },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier
+                                            .menuAnchor()
+                                            .fillMaxWidth()
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        OutlinedButton(
-                                            onClick = { mostrarPreviewDialog = true },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier
-                                                .height(34.dp)
-                                                .testTag("btn_preview_notas_seneca")
-                                        ) {
-                                            Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Ver", style = MaterialTheme.typography.labelSmall)
+                                    ExposedDropdownMenu(
+                                        expanded = expandedCriterio,
+                                        onDismissRequest = { expandedCriterio = false }
+                                    ) {
+                                        criteriosActividad.forEach { cod ->
+                                            val desc = critDescMap[cod].orEmpty()
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Column {
+                                                        Text(cod, fontWeight = FontWeight.Bold)
+                                                        if (desc.isNotBlank()) {
+                                                            Text(
+                                                                text = desc,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                onClick = {
+                                                    criterioSeleccionado = cod
+                                                    expandedCriterio = false
+                                                }
+                                            )
                                         }
-                                        OutlinedButton(
-                                            onClick = {
-                                                val txt = SenecaWebAssistantHelper.construirTextoColumnaCriterio(
-                                                    filas = filasVolcado,
-                                                    criterioSeleccionado = criterioSeleccionado,
-                                                    criteriosActividad = criteriosActividad
+                                        if (criteriosActividad.size > 1) {
+                                            HorizontalDivider()
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "Todos los criterios (por columnas)",
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                },
+                                                onClick = {
+                                                    criterioSeleccionado = SenecaWebAssistantHelper.CRITERIO_TODOS
+                                                    expandedCriterio = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Formato numérico + Columna destino
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Formato:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FormatoNotaSeneca.entries.forEach { fmt ->
+                                    FilterChip(
+                                        selected = formatoSeleccionado == fmt,
+                                        onClick = { formatoSeleccionado = fmt },
+                                        label = { Text(fmt.etiqueta, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                                if (criterioSeleccionado != SenecaWebAssistantHelper.CRITERIO_TODOS) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Columna:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    (0..6).forEach { col ->
+                                        FilterChip(
+                                            selected = columnaIndice == col,
+                                            onClick = { columnaIndice = col },
+                                            label = {
+                                                Text(
+                                                    if (col == 0) "Auto" else "$col",
+                                                    style = MaterialTheme.typography.labelSmall
                                                 )
-                                                copiarAlPortapapeles(context, "Notas Séneca", txt)
-                                                onMensaje("Columna de notas copiada al portapapeles")
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier
-                                                .height(34.dp)
-                                                .testTag("btn_copiar_columna_seneca")
-                                        ) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Columna", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                val js = SenecaWebAssistantHelper.generarScriptVolcado(
-                                                    filas = filasVolcado,
-                                                    actividadNombre = actividadActual?.nombre ?: "",
-                                                    criterioSeleccionado = criterioSeleccionado,
-                                                    criteriosActividad = criteriosActividad,
-                                                    columnaIndice = columnaIndice,
-                                                    mostrarToastEnPagina = true
-                                                )
-                                                copiarAlPortapapeles(context, "Script Séneca", js)
-                                                onMensaje("Script JS de volcado copiado al portapapeles")
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier
-                                                .height(34.dp)
-                                                .testTag("btn_copiar_script_seneca")
-                                        ) {
-                                            Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Script", style = MaterialTheme.typography.labelSmall)
-                                        }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Resumen + acciones secundarias (Vista previa / Copiar columna / Copiar script)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$conNotaCount / ${filasVolcado.size} alumnos con nota",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    OutlinedButton(
+                                        onClick = { mostrarPreviewDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("btn_preview_notas_seneca")
+                                    ) {
+                                        Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Ver", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val txt = SenecaWebAssistantHelper.construirTextoColumnaCriterio(
+                                                filas = filasVolcado,
+                                                criterioSeleccionado = criterioSeleccionado,
+                                                criteriosActividad = criteriosActividad
+                                            )
+                                            copiarAlPortapapeles(context, "Notas Séneca", txt)
+                                            onMensaje("Columna de notas copiada al portapapeles")
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("btn_copiar_columna_seneca")
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Columna", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val js = SenecaWebAssistantHelper.generarScriptVolcado(
+                                                filas = filasVolcado,
+                                                actividadNombre = actividadActual?.nombre ?: "",
+                                                criterioSeleccionado = criterioSeleccionado,
+                                                criteriosActividad = criteriosActividad,
+                                                columnaIndice = columnaIndice,
+                                                mostrarToastEnPagina = true
+                                            )
+                                            copiarAlPortapapeles(context, "Script Séneca", js)
+                                            onMensaje("Script JS de volcado copiado al portapapeles")
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .testTag("btn_copiar_script_seneca")
+                                    ) {
+                                        Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Script", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                // --- 3. BARRA DE NAVEGACIÓN DEL NAVEGADOR ---
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+            // --- 3. BARRA DE NAVEGACIÓN DEL NAVEGADOR ---
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        webViewRef?.goBack()
+                    },
+                    enabled = canGoBack,
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    IconButton(
-                        onClick = { webViewRef?.goBack() },
-                        enabled = canGoBack,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = { webViewRef?.goForward() },
-                        enabled = canGoForward,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Adelante", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás", modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        webViewRef?.goForward()
+                    },
+                    enabled = canGoForward,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Adelante", modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        errorCargaWeb = null
+                        webViewRef?.reload()
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Recargar", modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        errorCargaWeb = null
+                        urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
+                        webViewRef?.loadUrl(SenecaWebAssistantHelper.URL_SENECA_PORTAL)
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Default.Home, contentDescription = "Inicio Séneca", modifier = Modifier.size(18.dp))
+                }
+                OutlinedTextField(
+                    value = urlTexto,
+                    onValueChange = { urlTexto = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.labelSmall,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            focusManager.clearFocus()
                             errorCargaWeb = null
-                            webViewRef?.reload()
-                        },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Recargar", modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = {
-                            errorCargaWeb = null
-                            urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
-                            webViewRef?.loadUrl(SenecaWebAssistantHelper.URL_SENECA_PORTAL)
-                        },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Default.Home, contentDescription = "Inicio Séneca", modifier = Modifier.size(18.dp))
-                    }
-                    OutlinedTextField(
-                        value = urlTexto,
-                        onValueChange = { urlTexto = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.labelSmall,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(
-                            onGo = {
-                                focusManager.clearFocus()
-                                errorCargaWeb = null
-                                val destino = normalizarUrl(urlTexto)
-                                urlTexto = destino
-                                webViewRef?.loadUrl(destino)
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                    )
-                    IconButton(
-                        onClick = {
-                            val nuevoModo = !modoEscritorio
-                            modoEscritorio = nuevoModo
-                            webViewRef?.let { wv ->
-                                configurarUserAgentWebView(wv, nuevoModo)
-                                wv.reload()
-                            }
-                            onMensaje(if (nuevoModo) "Modo Escritorio activado" else "Modo Móvil activado")
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("btn_modo_escritorio_seneca")
-                    ) {
-                        Icon(
-                            imageVector = if (modoEscritorio) Icons.Default.DesktopWindows else Icons.Default.PhoneAndroid,
-                            contentDescription = if (modoEscritorio) "Cambiar a modo móvil" else "Cambiar a modo escritorio",
-                            tint = if (modoEscritorio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
                             val destino = normalizarUrl(urlTexto)
-                            abrirEnNavegadorExterno(context, destino)
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("btn_abrir_externo_seneca")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = "Abrir en navegador externo",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                if (progressCarga in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { progressCarga / 100f },
-                        modifier = Modifier.fillMaxWidth()
+                            urlTexto = destino
+                            webViewRef?.loadUrl(destino)
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                )
+                IconButton(
+                    onClick = {
+                        val nuevoModo = !modoEscritorio
+                        modoEscritorio = nuevoModo
+                        webViewRef?.let { wv ->
+                            configurarUserAgentWebView(wv, nuevoModo)
+                            wv.reload()
+                        }
+                        onMensaje(if (nuevoModo) "Modo Escritorio activado" else "Modo Móvil activado")
+                    },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("btn_modo_escritorio_seneca")
+                ) {
+                    Icon(
+                        imageVector = if (modoEscritorio) Icons.Default.DesktopWindows else Icons.Default.PhoneAndroid,
+                        contentDescription = if (modoEscritorio) "Cambiar a modo móvil" else "Cambiar a modo escritorio",
+                        tint = if (modoEscritorio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        limpiarSesionYRecargar(
+                            webView = webViewRef,
+                            onReset = {
+                                popupWebView?.destroy()
+                                popupWebView = null
+                                popupUrlTexto = ""
+                                errorCargaWeb = null
+                                urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
+                                webViewSeed++
+                            }
+                        )
+                        onMensaje("Sesión y cookies limpiadas. Vuelve a iniciar sesión.")
+                    },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("btn_limpiar_cookies_seneca")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = "Limpiar sesión y cookies de Séneca",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val destino = normalizarUrl(urlTexto)
+                        abrirEnNavegadorExterno(context, destino)
+                    },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("btn_abrir_externo_seneca")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Abrir en navegador externo",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
 
-                // Banner si falla la carga de la página en lugar de dejar pantalla blanca
-                errorCargaWeb?.let { msgErr ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
+            if (progressCarga in 1..99) {
+                LinearProgressIndicator(
+                    progress = { progressCarga / 100f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Banner si falla la carga de la página en lugar de dejar pantalla blanca
+            errorCargaWeb?.let { msgErr ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Default.Warning,
                                 contentDescription = null,
@@ -668,6 +707,8 @@ fun SenecaWebAssistantDialog(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             TextButton(onClick = {
                                 errorCargaWeb = null
                                 webViewRef?.reload()
@@ -675,24 +716,42 @@ fun SenecaWebAssistantDialog(
                                 Text("Reintentar")
                             }
                             TextButton(onClick = {
+                                limpiarSesionYRecargar(
+                                    webView = webViewRef,
+                                    onReset = {
+                                        popupWebView?.destroy()
+                                        popupWebView = null
+                                        popupUrlTexto = ""
+                                        errorCargaWeb = null
+                                        urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
+                                        webViewSeed++
+                                    }
+                                )
+                            }) {
+                                Text("Limpiar sesión")
+                            }
+                            TextButton(onClick = {
                                 abrirEnNavegadorExterno(context, normalizarUrl(urlTexto))
                             }) {
-                                Text("Navegador")
+                                Text("Abrir en Chrome")
                             }
                         }
                     }
                 }
+            }
 
-                // --- 4. WEBVIEW INTEGRADO DE SÉNECA + CAPA DE POPUPS 2FA ---
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
+            // --- 4. WEBVIEW INTEGRADO DE SÉNECA + CAPA DE POPUPS 2FA ---
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                key(webViewSeed) {
                     SenecaEmbeddedWebView(
                         initialUrl = SenecaWebAssistantHelper.URL_SENECA_PORTAL,
                         modoEscritorio = modoEscritorio,
                         onWebViewCreated = { webViewRef = it },
+                        onWebViewTouched = { focusManager.clearFocus() },
                         onUrlChanged = { nuevaUrl ->
                             urlTexto = nuevaUrl
                             canGoBack = webViewRef?.canGoBack() == true
@@ -701,155 +760,199 @@ fun SenecaWebAssistantDialog(
                         onProgressChanged = { progressCarga = it },
                         onErrorCarga = { err -> errorCargaWeb = err },
                         onClearError = { errorCargaWeb = null },
-                        onPopupRequested = { child ->
+                        onPopupRequested = { child, initialPopupUrl ->
                             popupWebView?.destroy()
                             popupWebView = child
+                            popupUrlTexto = initialPopupUrl
+                        },
+                        onPopupUrlChanged = { nuevaPopupUrl ->
+                            popupUrlTexto = nuevaPopupUrl
                         },
                         onPopupClosed = {
                             popupWebView?.destroy()
                             popupWebView = null
+                            popupUrlTexto = ""
+                        },
+                        onRenderCrash = {
+                            webViewRef?.destroy()
+                            webViewRef = null
+                            errorCargaWeb = "El visor web se reinició por un error de memoria o renderizado."
+                            webViewSeed++
                         },
                         onJsDialog = { jsDialogState = it }
                     )
+                }
 
-                    popupWebView?.let { childWv ->
-                        Surface(
-                            modifier = Modifier.fillMaxSize(),
-                            color = MaterialTheme.colorScheme.background
-                        ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                popupWebView?.let { childWv ->
+                    LaunchedEffect(childWv) {
+                        focusManager.clearFocus()
+                        childWv.requestFocus()
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { if (childWv.canGoBack()) childWv.goBack() },
+                                        enabled = childWv.canGoBack(),
+                                        modifier = Modifier.size(32.dp)
                                     ) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás popup", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { childWv.reload() },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = "Recargar popup", modifier = Modifier.size(16.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Ventana de verificación / Séneca",
+                                            text = "Verificación / Ventana de Séneca",
                                             style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        TextButton(onClick = {
-                                            childWv.destroy()
-                                            popupWebView = null
-                                        }) {
-                                            Text("Cerrar ventana")
+                                        if (popupUrlTexto.isNotBlank()) {
+                                            Text(
+                                                text = popupUrlTexto,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
+                                    TextButton(onClick = {
+                                        childWv.destroy()
+                                        popupWebView = null
+                                        popupUrlTexto = ""
+                                    }) {
+                                        Text("Cerrar")
+                                    }
                                 }
+                            }
+                            key(childWv) {
                                 AndroidView(
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
                                     factory = { childWv }
                                 )
                             }
                         }
                     }
                 }
+            }
 
-                // --- 5. BANNER DE RESULTADO DEL ÚLTIMO VOLCADO ---
-                resultadoVolcado?.let { res ->
-                    val esExito = res.ok && !res.multiplesColumnas && res.noEncontrados.isEmpty()
-                    val bgColor = when {
-                        esExito -> MaterialTheme.colorScheme.primaryContainer
-                        res.rellenados > 0 -> MaterialTheme.colorScheme.tertiaryContainer
-                        else -> MaterialTheme.colorScheme.errorContainer
-                    }
-                    val fgColor = when {
-                        esExito -> MaterialTheme.colorScheme.onPrimaryContainer
-                        res.rellenados > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
-                        else -> MaterialTheme.colorScheme.onErrorContainer
-                    }
-                    Surface(
-                        color = bgColor,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (esExito) Icons.Default.CheckCircle else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = fgColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val textoRes = when {
-                                res.mensajeError != null -> res.mensajeError
-                                res.multiplesColumnas ->
-                                    "Detectadas ${res.maxColumnasDetectadas} columnas en la tabla. Selecciona el número de columna destino arriba y vuelve a volcar."
-                                res.filasTablaDetectadas == 0 ->
-                                    "No se detectó tabla de notas editable en esta pantalla. Abre el Cuaderno de Clase o Calificación Criterial en Séneca."
-                                res.noEncontrados.isNotEmpty() ->
-                                    "${res.rellenados}/${res.totalConNota} rellenados · ${res.noEncontrados.size} sin coincidencia."
-                                else ->
-                                    "${res.rellenados}/${res.totalConNota} notas volcadas en verde. Revisa la tabla y pulsa Guardar en Séneca."
-                            }
-                            Text(
-                                text = textoRes,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = fgColor,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (res.noEncontrados.isNotEmpty()) {
-                                TextButton(onClick = { mostrarNoEncontradosDialog = true }) {
-                                    Text("Ver lista")
-                                }
-                            }
-                        }
-                    }
+            // --- 5. BANNER DE RESULTADO DEL ÚLTIMO VOLCADO ---
+            resultadoVolcado?.let { res ->
+                val esExito = res.ok && !res.multiplesColumnas && res.noEncontrados.isEmpty()
+                val bgColor = when {
+                    esExito -> MaterialTheme.colorScheme.primaryContainer
+                    res.rellenados > 0 -> MaterialTheme.colorScheme.tertiaryContainer
+                    else -> MaterialTheme.colorScheme.errorContainer
                 }
-
-                // --- 6. BARRA INFERIOR FIJA CON BOTÓN PRINCIPAL DE VOLCADO ---
+                val fgColor = when {
+                    esExito -> MaterialTheme.colorScheme.onPrimaryContainer
+                    res.rellenados > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
+                    else -> MaterialTheme.colorScheme.onErrorContainer
+                }
                 Surface(
-                    tonalElevation = 4.dp,
-                    shadowElevation = 6.dp,
+                    color = bgColor,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = {
-                                val act = actividadActual ?: return@Button
-                                val wv = webViewRef ?: return@Button
-                                val js = SenecaWebAssistantHelper.generarScriptVolcado(
-                                    filas = filasVolcado,
-                                    actividadNombre = act.nombre,
-                                    criterioSeleccionado = criterioSeleccionado,
-                                    criteriosActividad = criteriosActividad,
-                                    columnaIndice = columnaIndice,
-                                    mostrarToastEnPagina = false
-                                )
-                                wv.evaluateJavascript(js) { raw ->
-                                    resultadoVolcado = SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
-                                }
-                            },
-                            enabled = actividadActual != null && conNotaCount > 0,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("btn_volcar_seneca_web")
-                        ) {
-                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Volcar notas en esta pantalla",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Icon(
+                            imageVector = if (esExito) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = fgColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val textoRes = when {
+                            res.mensajeError != null -> res.mensajeError
+                            res.multiplesColumnas ->
+                                "Detectadas ${res.maxColumnasDetectadas} columnas en la tabla. Selecciona el número de columna destino arriba y vuelve a volcar."
+                            res.filasTablaDetectadas == 0 ->
+                                "No se detectó tabla de notas editable en esta pantalla. Abre el Cuaderno de Clase o Calificación Criterial en Séneca."
+                            res.noEncontrados.isNotEmpty() ->
+                                "${res.rellenados}/${res.totalConNota} rellenados · ${res.noEncontrados.size} sin coincidencia."
+                            else ->
+                                "${res.rellenados}/${res.totalConNota} notas volcadas en verde. Revisa la tabla y pulsa Guardar en Séneca."
                         }
+                        Text(
+                            text = textoRes,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fgColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (res.noEncontrados.isNotEmpty()) {
+                            TextButton(onClick = { mostrarNoEncontradosDialog = true }) {
+                                Text("Ver lista")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- 6. BARRA INFERIOR FIJA CON BOTÓN PRINCIPAL DE VOLCADO ---
+            Surface(
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            val act = actividadActual ?: return@Button
+                            val wv = webViewRef ?: return@Button
+                            val js = SenecaWebAssistantHelper.generarScriptVolcado(
+                                filas = filasVolcado,
+                                actividadNombre = act.nombre,
+                                criterioSeleccionado = criterioSeleccionado,
+                                criteriosActividad = criteriosActividad,
+                                columnaIndice = columnaIndice,
+                                mostrarToastEnPagina = false
+                            )
+                            wv.evaluateJavascript(js) { raw ->
+                                resultadoVolcado = SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                            }
+                        },
+                        enabled = actividadActual != null && conNotaCount > 0,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_volcar_seneca_web")
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Volcar notas en esta pantalla",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -950,6 +1053,7 @@ fun SenecaWebAssistantDialog(
             }
         )
     }
+
     // Diálogo nativo para alert / confirm / prompt de Séneca (evita bloqueos en 2FA)
     jsDialogState?.let { jsDlg ->
         var promptInput by remember(jsDlg) { mutableStateOf(jsDlg.defaultValue) }
@@ -1008,24 +1112,43 @@ private data class SenecaJsDialogState(
     fun cancel() = onCancel()
 }
 
+@SuppressLint("ClickableViewAccessibility")
 private fun crearWebViewConfigurado(
     ctx: Context,
     modoEscritorio: Boolean,
+    onWebViewTouched: () -> Unit,
     onUrlChanged: (String) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onErrorCarga: (String) -> Unit,
     onClearError: () -> Unit,
-    onPopupRequested: (WebView) -> Unit,
+    onPopupRequested: (WebView, String) -> Unit,
+    onPopupUrlChanged: (String) -> Unit,
     onPopupClosed: () -> Unit,
+    onRenderCrash: () -> Unit,
     onJsDialog: (SenecaJsDialogState) -> Unit
 ): WebView {
     return WebView(ctx).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        isFocusable = true
+        isFocusableInTouchMode = true
+        setOnTouchListener { v, event ->
+            if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_UP) {
+                onWebViewTouched()
+                if (!v.hasFocus()) {
+                    v.requestFocus()
+                }
+            }
+            false
+        }
         configurarAjustesBaseWebView(this, modoEscritorio)
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url ?: return false
                 val scheme = url.scheme?.lowercase().orEmpty()
-                if (scheme != "http" && scheme != "https") {
+                if (scheme != "http" && scheme != "https" && scheme != "about" && scheme != "javascript" && scheme != "blob" && scheme != "data") {
                     try {
                         ctx.startActivity(Intent(Intent.ACTION_VIEW, url))
                     } catch (_: Exception) {
@@ -1059,6 +1182,31 @@ private fun crearWebViewConfigurado(
                     onErrorCarga("No se pudo cargar la página: $desc")
                 }
             }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                val code = errorResponse?.statusCode ?: return
+                if (request?.isForMainFrame == true && code >= 400) {
+                    onErrorCarga("Séneca respondió con código HTTP $code. Puedes reintentar, limpiar sesión o abrir en Chrome.")
+                }
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                handler?.cancel()
+                onErrorCarga("Error de certificado SSL en ${error?.url ?: "Séneca"}. Prueba Limpiar sesión o Abrir en Chrome.")
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                onRenderCrash()
+                return true
+            }
         }
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -1075,17 +1223,20 @@ private fun crearWebViewConfigurado(
                 val child = crearWebViewConfigurado(
                     ctx = ctx,
                     modoEscritorio = modoEscritorio,
-                    onUrlChanged = {},
+                    onWebViewTouched = onWebViewTouched,
+                    onUrlChanged = onPopupUrlChanged,
                     onProgressChanged = onProgressChanged,
                     onErrorCarga = onErrorCarga,
                     onClearError = onClearError,
                     onPopupRequested = onPopupRequested,
+                    onPopupUrlChanged = onPopupUrlChanged,
                     onPopupClosed = onPopupClosed,
+                    onRenderCrash = onPopupClosed,
                     onJsDialog = onJsDialog
                 )
                 transport.webView = child
                 resultMsg.sendToTarget()
-                onPopupRequested(child)
+                onPopupRequested(child, "")
                 return true
             }
 
@@ -1159,6 +1310,10 @@ private fun configurarAjustesBaseWebView(webView: WebView, modoEscritorio: Boole
         setSupportMultipleWindows(true)
         domStorageEnabled = true
         databaseEnabled = true
+        allowContentAccess = true
+        cacheMode = WebSettings.LOAD_DEFAULT
+        setNeedInitialFocus(true)
+        setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
         useWideViewPort = true
@@ -1183,17 +1338,33 @@ private fun configurarUserAgentWebView(webView: WebView, modoEscritorio: Boolean
     }
 }
 
+private fun limpiarSesionYRecargar(webView: WebView?, onReset: () -> Unit) {
+    try {
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies {
+            cm.flush()
+        }
+        webView?.clearCache(true)
+        webView?.clearHistory()
+    } catch (_: Exception) {
+    }
+    onReset()
+}
+
 @Composable
 private fun SenecaEmbeddedWebView(
     initialUrl: String,
     modoEscritorio: Boolean,
     onWebViewCreated: (WebView) -> Unit,
+    onWebViewTouched: () -> Unit,
     onUrlChanged: (String) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onErrorCarga: (String) -> Unit,
     onClearError: () -> Unit,
-    onPopupRequested: (WebView) -> Unit,
+    onPopupRequested: (WebView, String) -> Unit,
+    onPopupUrlChanged: (String) -> Unit,
     onPopupClosed: () -> Unit,
+    onRenderCrash: () -> Unit,
     onJsDialog: (SenecaJsDialogState) -> Unit
 ) {
     AndroidView(
@@ -1202,12 +1373,15 @@ private fun SenecaEmbeddedWebView(
             crearWebViewConfigurado(
                 ctx = ctx,
                 modoEscritorio = modoEscritorio,
+                onWebViewTouched = onWebViewTouched,
                 onUrlChanged = onUrlChanged,
                 onProgressChanged = onProgressChanged,
                 onErrorCarga = onErrorCarga,
                 onClearError = onClearError,
                 onPopupRequested = onPopupRequested,
+                onPopupUrlChanged = onPopupUrlChanged,
                 onPopupClosed = onPopupClosed,
+                onRenderCrash = onRenderCrash,
                 onJsDialog = onJsDialog
             ).apply {
                 loadUrl(initialUrl)

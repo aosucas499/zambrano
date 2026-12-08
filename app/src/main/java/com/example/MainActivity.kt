@@ -109,12 +109,13 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Manejo de botón atrás si estamos en otra pestaña secundaria
-                if (destinoActual != AppDestino.DIARIO) {
+                if (destinoActual != AppDestino.DIARIO && !uiState.mostrarAsistenteSenecaWeb) {
                     BackHandler {
                         destinoActual = AppDestino.DIARIO
                     }
                 }
 
+                Box(modifier = Modifier.fillMaxSize()) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     contentWindowInsets = WindowInsets.safeDrawing,
@@ -365,21 +366,22 @@ class MainActivity : ComponentActivity() {
                                 onDismiss = { viewModel.cerrarGestionActividadesDialog() }
                             )
                         }
+                    }
+                }
 
-                        // Asistente Web integrado para volcar notas al Cuaderno de Séneca
-                        if (uiState.mostrarAsistenteSenecaWeb) {
-                            SenecaWebAssistantDialog(
-                                unidadSda = uiState.evaluacionUnidadSda,
-                                area = uiState.evaluacionAreaSeleccionada,
-                                grupo = uiState.evaluacionCursoSeleccionado,
-                                alumnos = alumnosEvaluacion,
-                                actividades = actividadesEvaluacion,
-                                criteriosCatalogo = criteriosEvaluacion,
-                                notas = notasEvaluacion,
-                                onMensaje = { msg -> viewModel.mostrarMensaje(msg) },
-                                onDismiss = { viewModel.cerrarAsistenteSenecaWeb() }
-                            )
-                        }
+                    // Asistente Web integrado para volcar notas al Cuaderno de Séneca (en ventana principal para evitar bloqueos de teclado/foco en 2FA)
+                    if (uiState.mostrarAsistenteSenecaWeb) {
+                        SenecaWebAssistantDialog(
+                            unidadSda = uiState.evaluacionUnidadSda,
+                            area = uiState.evaluacionAreaSeleccionada,
+                            grupo = uiState.evaluacionCursoSeleccionado,
+                            alumnos = alumnosEvaluacion,
+                            actividades = actividadesEvaluacion,
+                            criteriosCatalogo = criteriosEvaluacion,
+                            notas = notasEvaluacion,
+                            onMensaje = { msg -> viewModel.mostrarMensaje(msg) },
+                            onDismiss = { viewModel.cerrarAsistenteSenecaWeb() }
+                        )
                     }
                 }
             }
