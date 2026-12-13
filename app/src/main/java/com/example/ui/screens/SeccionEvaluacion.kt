@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,8 +50,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +96,7 @@ fun SeccionEvaluacion(
     onEliminarActividad: (Long, String) -> Unit,
     onCalificarAlumno: (Alumno, ActividadEvaluacion) -> Unit,
     onExportarSeneca: () -> Unit,
+    onImportarNotasCsv: (Uri, ActividadEvaluacion) -> Unit,
     onAbrirAsistenteSeneca: () -> Unit,
     onExportarPdfGlobal: () -> Unit,
     onAbrirGestionActividades: () -> Unit,
@@ -99,6 +106,17 @@ fun SeccionEvaluacion(
     var expandedCurso by remember { mutableStateOf(false) }
     var expandedArea by remember { mutableStateOf(false) }
     var expandedSda by remember { mutableStateOf(false) }
+    var mostrarDialogoImportarCsv by remember { mutableStateOf(false) }
+    var actividadDestinoImportCsv by remember(actividades) { mutableStateOf(actividades.firstOrNull()) }
+
+    val importarCsvNotasLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val act = actividadDestinoImportCsv
+        if (uri != null && act != null) {
+            onImportarNotasCsv(uri, act)
+        }
+    }
 
     val listaSdas = remember {
         listOf(
@@ -355,15 +373,36 @@ fun SeccionEvaluacion(
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = onExportarSeneca,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn_exportar_seneca")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Copiar tabla / Exportar CSV Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            OutlinedButton(
+                                onClick = onExportarSeneca,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_exportar_seneca")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Exportar CSV Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    actividadDestinoImportCsv = actividades.firstOrNull()
+                                    mostrarDialogoImportarCsv = true
+                                },
+                                enabled = actividades.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_importar_csv_notas")
+                            ) {
+                                Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Importar CSV notas", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -434,6 +473,66 @@ fun SeccionEvaluacion(
                 notas = notas
             )
         }
+    }
+
+    if (mostrarDialogoImportarCsv && actividades.isNotEmpty()) {
+        val seleccion = actividadDestinoImportCsv ?: actividades.first()
+        AlertDialog(
+            onDismissRequest = { mostrarDialogoImportarCsv = false },
+            title = {
+                Text(
+                    text = "Importar notas desde CSV",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Selecciona la actividad destino. El archivo CSV debe contener exactamente la columna \"Apellidos, Nombre\" y la columna con el nombre de la actividad elegida:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    actividades.forEach { act ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { actividadDestinoImportCsv = act }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = seleccion.id == act.id,
+                                onClick = { actividadDestinoImportCsv = act }
+                            )
+                            Text(
+                                text = act.nombre,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (seleccion.id == act.id) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        actividadDestinoImportCsv = seleccion
+                        mostrarDialogoImportarCsv = false
+                        importarCsvNotasLauncher.launch(arrayOf("text/*", "application/*"))
+                    },
+                    modifier = Modifier.testTag("btn_elegir_csv_notas")
+                ) {
+                    Text("Elegir CSV")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarDialogoImportarCsv = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 }
 

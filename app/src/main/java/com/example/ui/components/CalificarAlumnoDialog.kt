@@ -13,6 +13,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.AlertDialog
@@ -32,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
@@ -43,10 +47,12 @@ import java.util.Locale
 @Composable
 fun CalificarAlumnoDialog(
     alumno: Alumno,
+    alumnosLista: List<Alumno>,
     actividad: ActividadEvaluacion,
     criteriosCatalogo: List<CriterioEvaluacion>,
     notasActuales: List<NotaEvaluacion>,
     onDismiss: () -> Unit,
+    onCambiarAlumno: (Alumno, Map<String, Double?>) -> Unit,
     onGuardar: (Map<String, Double?>) -> Unit
 ) {
     // Extraer códigos de criterios de la actividad
@@ -63,8 +69,14 @@ fun CalificarAlumnoDialog(
         }
     }
 
-    // Mapa de valores editados (tomando la nota más reciente por id si hubiera registros previos)
-    val mapaNotas = remember(alumno.nombreCompleto, actividad.id, notasActuales) {
+    val indiceActual = remember(alumno.nombreCompleto, alumnosLista) {
+        alumnosLista.indexOfFirst { it.nombreCompleto.equals(alumno.nombreCompleto, ignoreCase = true) }
+    }
+    val alumnoAnterior = if (indiceActual > 0) alumnosLista[indiceActual - 1] else null
+    val alumnoSiguiente = if (indiceActual in 0 until (alumnosLista.size - 1)) alumnosLista[indiceActual + 1] else null
+
+    // Mapa de valores editados (solo se reinicia al cambiar de alumno o actividad para evitar perder escritura mientras Room persiste)
+    val mapaNotas = remember(alumno.nombreCompleto, actividad.id) {
         val map = mutableStateMapOf<String, String>()
         codigosCriterios.forEach { cod ->
             val notaExistente = notasActuales
@@ -79,20 +91,94 @@ fun CalificarAlumnoDialog(
         map
     }
 
+    fun construirMapaNotas(): Map<String, Double?> {
+        val resultado = mutableMapOf<String, Double?>()
+        codigosCriterios.forEach { cod ->
+            val str = mapaNotas[cod]?.trim() ?: ""
+            if (str.isNotBlank()) {
+                val num = str.toDoubleOrNull()
+                if (num != null && num > 0.0) {
+                    resultado[cod] = minOf(10.0, num)
+                } else {
+                    resultado[cod] = null
+                }
+            } else {
+                resultado[cod] = null
+            }
+        }
+        return resultado
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Column {
-                Text(
-                    text = alumno.nombreCompleto,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${actividad.nombre} • ${actividad.unidadSda.replace("SA", "SdA ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = {
+                            alumnoAnterior?.let { anterior ->
+                                onCambiarAlumno(anterior, construirMapaNotas())
+                            }
+                        },
+                        enabled = alumnoAnterior != null,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("btn_alumno_anterior")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronLeft,
+                            contentDescription = "Alumno anterior"
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = alumno.nombreCompleto,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val posicionTxt = if (indiceActual >= 0) {
+                            "${indiceActual + 1} / ${alumnosLista.size} • "
+                        } else ""
+                        Text(
+                            text = "$posicionTxt${actividad.nombre} • ${actividad.unidadSda.replace("SA", "SdA ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            alumnoSiguiente?.let { siguiente ->
+                                onCambiarAlumno(siguiente, construirMapaNotas())
+                            }
+                        },
+                        enabled = alumnoSiguiente != null,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("btn_alumno_siguiente")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Alumno siguiente"
+                        )
+                    }
+                }
             }
         },
         text = {
@@ -103,7 +189,7 @@ fun CalificarAlumnoDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Notas de 1 a 10 (0, vacío o Limpiar borra la nota):",
+                        text = "Notas de 1 a 10 (las flechas guardan y cambian de alumno):",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -192,23 +278,7 @@ fun CalificarAlumnoDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val resultado = mutableMapOf<String, Double?>()
-                    codigosCriterios.forEach { cod ->
-                        val str = mapaNotas[cod]?.trim() ?: ""
-                        if (str.isNotBlank()) {
-                            val num = str.toDoubleOrNull()
-                            if (num != null && num > 0.0) {
-                                resultado[cod] = minOf(10.0, num)
-                            } else {
-                                resultado[cod] = null
-                            }
-                        } else {
-                            resultado[cod] = null
-                        }
-                    }
-                    onGuardar(resultado)
-                },
+                onClick = { onGuardar(construirMapaNotas()) },
                 modifier = Modifier.testTag("btn_guardar_notas")
             ) {
                 Text("Guardar Notas")

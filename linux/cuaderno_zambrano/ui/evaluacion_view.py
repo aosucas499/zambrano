@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Callable
 
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -23,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import csv_parser, exporters
+from .. import csv_parser, exporters, seneca_csv_importer
 from ..database import DatabaseManager
 from ..models import ActividadEvaluacion, Alumno
 from .dialogs import CalificarAlumnoDialog, CrearActividadDialog, GestionActividadesDialog
@@ -124,9 +126,14 @@ class EvaluacionView(QWidget):
         btn_seneca = QPushButton("📋 Copiar Séneca / Exportar CSV")
         btn_seneca.setProperty("class", "amberBtn")
         btn_seneca.clicked.connect(self._exportar_seneca)
+        btn_importar_csv = QPushButton("📥 Importar CSV notas")
+        btn_importar_csv.setProperty("class", "outlinedBtn")
+        btn_importar_csv.setToolTip("Importar notas desde un CSV con columnas 'Apellidos, Nombre' y el nombre de la actividad")
+        btn_importar_csv.clicked.connect(self._importar_seneca_csv)
         bs_lay.addWidget(self.btn_nueva_act)
         bs_lay.addWidget(btn_seneca_web)
         bs_lay.addWidget(btn_seneca)
+        bs_lay.addWidget(btn_importar_csv)
         bs_lay.addStretch()
         f_lay.addWidget(self.bar_sda)
 
@@ -391,11 +398,27 @@ class EvaluacionView(QWidget):
             act = self._actividades_cache[col - 1]
             criterios = self.db.get_todos_criterios()
             notas = self.db.get_todas_notas_directo()
-            dlg = CalificarAlumnoDialog(al, act, criterios, notas, parent=self)
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, dlg.get_notas())
+
+            def _guardar_y_navegar(alumno_previo: Alumno, mapa_notas, _nuevo: Alumno):
+                self.db.guardar_calificaciones_alumno(alumno_previo.nombreCompleto, act, mapa_notas)
                 self._render_contenido()
-                self.on_toast(f"Notas de {al.nombre_seneca} guardadas")
+                self.on_toast(f"Notas de {alumno_previo.nombre_seneca} guardadas")
+                return self.db.get_todas_notas_directo()
+
+            dlg = CalificarAlumnoDialog(
+                al,
+                act,
+                criterios,
+                notas,
+                alumnos_lista=self._alumnos_cache,
+                on_guardar_y_navegar=_guardar_y_navegar,
+                parent=self,
+            )
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                al_final = dlg.get_alumno()
+                self.db.guardar_calificaciones_alumno(al_final.nombreCompleto, act, dlg.get_notas())
+                self._render_contenido()
+                self.on_toast(f"Notas de {al_final.nombre_seneca} guardadas")
 
     def _abrir_nueva_actividad(self):
         criterios = self.db.get_criterios_filtrados(self.area_seleccionada, self.grupo_seleccionado)
@@ -427,6 +450,7 @@ class EvaluacionView(QWidget):
         dlg = GestionActividadesDialog(
             self.db,
             on_deleted=lambda msg: (self._render_contenido(), self.on_toast(msg)),
+            on_duplicated=lambda msg: (self._render_contenido(), self.on_toast(msg)),
             parent=self,
         )
         dlg.exec()
@@ -465,6 +489,101 @@ class EvaluacionView(QWidget):
             self.on_toast("Tabla copiada al portapapeles y CSV guardado para Séneca")
         else:
             self.on_toast("Tabla tabulada copiada al portapapeles para pegar en Séneca / Calc")
+
+    def _importar_seneca_csv(self):
+        actividades = self.db.get_actividades_sda(self.unidad_sda, self.grupo_seleccionado, self.area_seleccionada)
+        if not actividades:
+            QMessageBox.information(
+                self,
+                "Sin actividades",
+                "Crea primero la actividad en esta SdA antes de importar notas desde CSV.",
+            )
+            return
+
+        act_objetivo = self._seleccionar_actividad_destino_csv(actividades)
+        if act_objetivo is None:
+            return
+
+        ruta, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Importar notas CSV para '{act_objetivo.nombre}'",
+            str(Path.home()),
+            "Archivos CSV (*.csv *.tsv *.txt);;Todos los archivos (*)",
+        )
+        if not ruta:
+            return
+
+        try:
+            raw_bytes = Path(ruta).read_bytes()
+        except Exception as exc:
+            QMessageBox.critical(self, "Error leyendo archivo", f"No se pudo leer el archivo CSV:\n{exc}")
+            return
+
+        alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
+        resultado = seneca_csv_importer.importar_notas_actividad_csv(raw_bytes, act_objetivo, alumnos)
+        if not resultado.ok:
+            QMessageBox.warning(self, "CSV no compatible", resultado.mensaje_error)
+            return
+
+        if resultado.alumnos_actualizados == 0:
+            QMessageBox.information(
+                self,
+                "Sin notas importadas",
+                "Las columnas coincidieron, pero no se encontraron notas numéricas válidas para el alumnado del grupo.",
+            )
+            return
+
+        self.db.importar_notas_actividad_batch(act_objetivo, resultado.notas_por_alumno)
+        self._render_contenido()
+        aviso_extra = (
+            f" ({len(resultado.no_encontrados)} alumno/s no encontrados)"
+            if resultado.no_encontrados
+            else ""
+        )
+        self.on_toast(
+            f"Notas importadas en '{act_objetivo.nombre}': {resultado.alumnos_actualizados} alumnos{aviso_extra}"
+        )
+        if resultado.no_encontrados:
+            muestra = "\n".join(f"• {n}" for n in resultado.no_encontrados[:10])
+            QMessageBox.information(
+                self,
+                "Importación completada con avisos",
+                f"Se importaron notas para {resultado.alumnos_actualizados} alumnos.\n\n"
+                f"Alumnado del CSV no encontrado en {self.grupo_seleccionado}:\n{muestra}",
+            )
+
+    def _seleccionar_actividad_destino_csv(
+        self, actividades: list[ActividadEvaluacion]
+    ) -> ActividadEvaluacion | None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Importar notas desde CSV")
+        dlg.setMinimumWidth(440)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(
+            QLabel(
+                "Selecciona la actividad creada donde deseas importar las notas.\n"
+                "El CSV debe tener las columnas exactas 'Apellidos, Nombre' y el nombre de la actividad:"
+            )
+        )
+        cmb = QComboBox()
+        for act in actividades:
+            try:
+                num_crit = len(json.loads(act.criteriosCodigosJson or "[]"))
+            except Exception:
+                num_crit = 0
+            cmb.addItem(f"{act.nombre} ({num_crit} criterios)", act)
+        lay.addWidget(cmb)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Elegir archivo CSV...")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            return cmb.currentData()
+        return None
 
     def _exportar_pdf_global(self):
         alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)

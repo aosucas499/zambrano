@@ -53,8 +53,11 @@ def detectar_delimitador(lines: list[str]) -> str | None:
     for line in lines:
         if not line.strip():
             continue
+        tabs = _contar_fuera_comillas(line, "\t")
         semis = _contar_fuera_comillas(line, ";")
         commas = _contar_fuera_comillas(line, ",")
+        if tabs > 0 and tabs >= semis and tabs >= commas:
+            return "\t"
         if semis > 0 and semis >= commas:
             return ";"
         if commas > 0:
@@ -63,15 +66,21 @@ def detectar_delimitador(lines: list[str]) -> str | None:
 
 
 def parse_csv_line(line: str, delimiter: str | None = None) -> list[str]:
-    """Divide una línea CSV respetando comillas y detectando coma o punto y coma."""
+    """Divide una línea CSV respetando comillas y detectando tabulador, punto y coma o coma."""
     result: list[str] = []
     cur: list[str] = []
     in_quotes = False
     i = 0
     if delimiter is None:
+        tabs = _contar_fuera_comillas(line, "\t")
         semis = _contar_fuera_comillas(line, ";")
         commas = _contar_fuera_comillas(line, ",")
-        delimiter = ";" if semis > 0 and (commas == 0 or semis > commas) else ","
+        if tabs > 0 and tabs >= semis and tabs >= commas:
+            delimiter = "\t"
+        elif semis > 0 and semis >= commas:
+            delimiter = ";"
+        else:
+            delimiter = ","
 
     while i < len(line):
         c = line[i]

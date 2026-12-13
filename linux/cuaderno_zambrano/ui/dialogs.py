@@ -525,17 +525,64 @@ class CalificarAlumnoDialog(QDialog):
         actividad: ActividadEvaluacion,
         criterios_catalogo: list[CriterioEvaluacion],
         notas_actuales: list[NotaEvaluacion],
+        alumnos_lista: list[Alumno] | None = None,
+        on_guardar_y_navegar: Optional[
+            Callable[[Alumno, dict[str, Optional[float]], Alumno], list[NotaEvaluacion]]
+        ] = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle(f"Calificar — {alumno.nombre_seneca}")
-        self.setMinimumWidth(480)
+        self.actividad = actividad
+        self.criterios_catalogo = criterios_catalogo
+        self.notas_actuales = list(notas_actuales)
+        self.alumnos_lista = list(alumnos_lista) if alumnos_lista else [alumno]
+        self.on_guardar_y_navegar = on_guardar_y_navegar
 
+        self.indice_actual = next(
+            (i for i, a in enumerate(self.alumnos_lista) if a.nombreCompleto.lower() == alumno.nombreCompleto.lower()),
+            0,
+        )
+        self.alumno_actual = self.alumnos_lista[self.indice_actual] if self.alumnos_lista else alumno
+
+        self.setMinimumWidth(500)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"<b style='font-size:15px;'>{alumno.nombre_seneca}</b>"))
+
+        # Cabecera de alumno con flechas anterior / siguiente
+        nav_row = QHBoxLayout()
+        self.btn_prev = QPushButton("◀")
+        self.btn_prev.setProperty("class", "outlinedBtn")
+        self.btn_prev.setMinimumWidth(48)
+        self.btn_prev.setMinimumHeight(40)
+        self.btn_prev.setToolTip("Guardar notas y pasar al alumno anterior")
+        self.btn_prev.clicked.connect(lambda: self._cambiar_alumno(-1))
+
+        info_col = QVBoxLayout()
+        info_col.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_alumno = QLabel()
+        self.lbl_alumno.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_alumno.setWordWrap(True)
+        self.lbl_pos = QLabel()
+        self.lbl_pos.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_pos.setStyleSheet("color:#64748B; font-size:11px;")
+        info_col.addWidget(self.lbl_alumno)
+        info_col.addWidget(self.lbl_pos)
+
+        self.btn_next = QPushButton("▶")
+        self.btn_next.setProperty("class", "outlinedBtn")
+        self.btn_next.setMinimumWidth(48)
+        self.btn_next.setMinimumHeight(40)
+        self.btn_next.setToolTip("Guardar notas y pasar al alumno siguiente")
+        self.btn_next.clicked.connect(lambda: self._cambiar_alumno(1))
+
+        nav_row.addWidget(self.btn_prev)
+        nav_row.addLayout(info_col, 1)
+        nav_row.addWidget(self.btn_next)
+        layout.addLayout(nav_row)
+
         sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
         lbl_act = QLabel(f"{actividad.nombre} &nbsp;•&nbsp; {sda_lbl}")
         lbl_act.setStyleSheet("color:#1565C0; font-weight:600;")
+        lbl_act.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(lbl_act)
 
         row_help = QHBoxLayout()
@@ -569,19 +616,9 @@ class CalificarAlumnoDialog(QDialog):
             lbl_c.setWordWrap(True)
             form.addWidget(lbl_c)
 
-            coincidentes = [
-                n for n in notas_actuales
-                if n.alumnoNombre.lower() == alumno.nombreCompleto.lower()
-                and n.actividadId == actividad.id
-                and n.criterioCodigo == cod
-            ]
-            existente = max(coincidentes, key=lambda n: n.id) if coincidentes else None
-
             row_input = QHBoxLayout()
             edt = QLineEdit()
             edt.setPlaceholderText("Nota (1.0 - 10.0)")
-            if existente and existente.valor is not None:
-                edt.setText(f"{existente.valor:.1f}")
             btn_clear = QPushButton("Limpiar")
             btn_clear.setProperty("class", "outlinedBtn")
             btn_clear.clicked.connect(lambda _=False, e=edt: e.clear())
@@ -600,9 +637,60 @@ class CalificarAlumnoDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+        self._cargar_alumno_en_ui()
+
+    def _cargar_alumno_en_ui(self) -> None:
+        al = self.alumno_actual
+        self.setWindowTitle(f"Calificar — {al.nombre_seneca}")
+        self.lbl_alumno.setText(f"<b style='font-size:15px;'>{al.nombre_seneca}</b>")
+
+        total = len(self.alumnos_lista)
+        tiene_varios = total > 1
+        self.btn_prev.setVisible(tiene_varios)
+        self.btn_next.setVisible(tiene_varios)
+        self.lbl_pos.setVisible(tiene_varios)
+        if tiene_varios:
+            self.lbl_pos.setText(f"Alumno {self.indice_actual + 1} de {total} (guarda automático al cambiar)")
+            self.btn_prev.setEnabled(self.indice_actual > 0)
+            self.btn_next.setEnabled(self.indice_actual < total - 1)
+
+        for cod, edt in self.inputs.items():
+            coincidentes = [
+                n for n in self.notas_actuales
+                if n.alumnoNombre.lower() == al.nombreCompleto.lower()
+                and n.actividadId == self.actividad.id
+                and n.criterioCodigo == cod
+            ]
+            existente = max(coincidentes, key=lambda n: n.id) if coincidentes else None
+            if existente and existente.valor is not None:
+                edt.setText(f"{existente.valor:.1f}")
+            else:
+                edt.clear()
+
+        if self.inputs:
+            first_edt = next(iter(self.inputs.values()))
+            first_edt.setFocus()
+            first_edt.selectAll()
+
+    def _cambiar_alumno(self, delta: int) -> None:
+        nuevo_idx = self.indice_actual + delta
+        if nuevo_idx < 0 or nuevo_idx >= len(self.alumnos_lista):
+            return
+        nuevo_alumno = self.alumnos_lista[nuevo_idx]
+        if self.on_guardar_y_navegar is not None:
+            notas_actualizadas = self.on_guardar_y_navegar(self.alumno_actual, self.get_notas(), nuevo_alumno)
+            if notas_actualizadas is not None:
+                self.notas_actuales = list(notas_actualizadas)
+        self.indice_actual = nuevo_idx
+        self.alumno_actual = nuevo_alumno
+        self._cargar_alumno_en_ui()
+
     def _limpiar_todas(self) -> None:
         for edt in self.inputs.values():
             edt.clear()
+
+    def get_alumno(self) -> Alumno:
+        return self.alumno_actual
 
     def get_notas(self) -> dict[str, Optional[float]]:
         resultado: dict[str, Optional[float]] = {}
@@ -619,21 +707,99 @@ class CalificarAlumnoDialog(QDialog):
         return resultado
 
 
+class DuplicarActividadDestinoDialog(QDialog):
+    def __init__(
+        self,
+        actividad: ActividadEvaluacion,
+        unidades_disponibles: list[str],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Duplicar actividad a otro grupo")
+        self.setMinimumWidth(440)
+
+        layout = QVBoxLayout(self)
+        sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
+        lbl_info = QLabel(
+            f"<b>{actividad.nombre}</b><br>"
+            f"<span style='color:#1565C0;'>Origen: {actividad.grupo} • {actividad.area} • {sda_lbl}</span>"
+        )
+        lbl_info.setWordWrap(True)
+        layout.addWidget(lbl_info)
+
+        lbl_note = QLabel("Se copiará únicamente el nombre y los criterios de evaluación (sin copiar notas).")
+        lbl_note.setStyleSheet("color:#64748B; font-size:12px;")
+        lbl_note.setWordWrap(True)
+        layout.addWidget(lbl_note)
+
+        curso_origen = csv_parser.extraer_curso_numero(actividad.grupo)
+        candidatos = [u for u in unidades_disponibles if u.lower() != actividad.grupo.lower()]
+        candidatos.sort(
+            key=lambda u: (0 if csv_parser.extraer_curso_numero(u) == curso_origen else 1, u.lower())
+        )
+
+        self.cmb_destino = QComboBox()
+        self.cmb_destino.setEditable(True)
+        for u in candidatos:
+            paralelo = csv_parser.extraer_curso_numero(u) == curso_origen
+            etiqueta = f"{u} (curso paralelo)" if paralelo else u
+            self.cmb_destino.addItem(etiqueta, u)
+
+        if not candidatos:
+            sugerencia = (
+                f"{actividad.grupo[:-1]}B"
+                if actividad.grupo.upper().endswith("A")
+                else f"{actividad.grupo} B"
+            )
+            self.cmb_destino.setEditText(sugerencia)
+
+        layout.addWidget(QLabel("<b>Grupo / curso de destino:</b>"))
+        layout.addWidget(self.cmb_destino)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Duplicar aquí")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._validar)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _validar(self) -> None:
+        dest = self.get_grupo_destino()
+        if not dest:
+            QMessageBox.warning(self, "Aviso", "Introduce o selecciona un grupo de destino.")
+            return
+        self.accept()
+
+    def get_grupo_destino(self) -> str:
+        idx = self.cmb_destino.currentIndex()
+        texto_edit = self.cmb_destino.currentText().strip()
+        if idx >= 0:
+            data = self.cmb_destino.itemData(idx)
+            item_txt = self.cmb_destino.itemText(idx).strip()
+            if data and texto_edit == item_txt:
+                return str(data).strip()
+        return texto_edit.replace(" (curso paralelo)", "").strip()
+
+
 class GestionActividadesDialog(QDialog):
     def __init__(
         self,
         db: DatabaseManager,
         on_deleted: Callable[[str], None],
+        on_duplicated: Optional[Callable[[str], None]] = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.db = db
         self.on_deleted = on_deleted
+        self.on_duplicated = on_duplicated or on_deleted
         self.setWindowTitle("Gestión de Actividades de Evaluación")
-        self.setMinimumSize(560, 460)
+        self.setMinimumSize(620, 480)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Lista completa de actividades creadas (pulsa Eliminar para borrar una actividad y sus notas):"))
+        layout.addWidget(
+            QLabel("Lista completa de actividades creadas (puedes duplicar una actividad a otro grupo o eliminarla):")
+        )
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -687,11 +853,29 @@ class GestionActividadesDialog(QDialog):
             col.addWidget(c_lbl)
             h.addLayout(col, 1)
 
+            btn_dup = QPushButton("📋 Duplicar")
+            btn_dup.setProperty("class", "outlinedBtn")
+            btn_dup.setToolTip("Duplicar nombre y criterios a otro curso o grupo")
+            btn_dup.clicked.connect(lambda _=False, a=act: self._duplicar(a))
+            h.addWidget(btn_dup)
+
             btn_del = QPushButton("Eliminar")
             btn_del.setProperty("class", "dangerBtn")
             btn_del.clicked.connect(lambda _=False, a_id=act.id, a_nom=act.nombre: self._eliminar(a_id, a_nom))
             h.addWidget(btn_del)
             self.list_lay.addWidget(card)
+
+    def _duplicar(self, act: ActividadEvaluacion):
+        unidades = self.db.get_todas_unidades()
+        dlg = DuplicarActividadDestinoDialog(act, unidades, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            destino = dlg.get_grupo_destino()
+            if destino.lower() == act.grupo.lower():
+                QMessageBox.information(self, "Aviso", "Elige un grupo distinto al de origen.")
+                return
+            self.db.duplicar_actividad(act, destino)
+            self._recargar()
+            self.on_duplicated(f"Actividad '{act.nombre}' duplicada en {destino}")
 
     def _eliminar(self, act_id: int, nombre: str):
         self.db.eliminar_actividad(act_id)

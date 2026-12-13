@@ -21,6 +21,7 @@ import com.example.util.DateUtils
 import com.example.util.EvaluacionPdfExporter
 import com.example.util.PdfExporter
 import com.example.util.SenecaCsvExporter
+import com.example.util.SenecaCsvImporter
 import com.example.util.ShareUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -908,6 +909,27 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun duplicarActividad(origen: ActividadEvaluacion, grupoDestino: String) {
+        val destino = grupoDestino.trim()
+        if (destino.isBlank()) {
+            _uiState.value = _uiState.value.copy(snackbarMensaje = "Selecciona un curso/grupo destino")
+            return
+        }
+        viewModelScope.launch {
+            repository.duplicarActividad(origen, destino)
+            val asignaciones = _uiState.value.asignacionesUnidadesAreas.toMutableMap()
+            val areasDestino = asignaciones[destino]
+            if (areasDestino != null && areasDestino.none { it.equals(origen.area, ignoreCase = true) }) {
+                asignaciones[destino] = areasDestino + origen.area
+                repository.guardarAsignacionesUnidadesAreas(asignaciones)
+                _uiState.value = _uiState.value.copy(asignacionesUnidadesAreas = asignaciones)
+            }
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Actividad \"${origen.nombre}\" duplicada en $destino (solo nombre y criterios)"
+            )
+        }
+    }
+
     fun eliminarActividad(actividadId: Long, nombreAct: String) {
         viewModelScope.launch {
             repository.eliminarActividad(actividadId)
@@ -939,6 +961,15 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun guardarYCambiarAlumno(siguienteAlumno: Alumno, nuevasNotas: Map<String, Double?>) {
+        val alumnoActual = _uiState.value.alumnoParaCalificar ?: return
+        val actividad = _uiState.value.actividadParaCalificar ?: return
+        _uiState.value = _uiState.value.copy(alumnoParaCalificar = siguienteAlumno)
+        viewModelScope.launch {
+            repository.guardarCalificacionesAlumno(alumnoActual.nombreCompleto, actividad, nuevasNotas)
+        }
+    }
+
     fun abrirGestionActividadesDialog() {
         _uiState.value = _uiState.value.copy(mostrarGestionActividadesDialog = true)
     }
@@ -957,6 +988,43 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
 
     fun mostrarMensaje(mensaje: String) {
         _uiState.value = _uiState.value.copy(snackbarMensaje = mensaje)
+    }
+
+    fun importarNotasActividadCsv(context: Context, uri: Uri, actividad: ActividadEvaluacion) {
+        viewModelScope.launch {
+            val bytes = try {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(snackbarMensaje = "No se pudo leer el archivo CSV: ${e.message}")
+                return@launch
+            }
+            if (bytes == null) {
+                _uiState.value = _uiState.value.copy(snackbarMensaje = "No se pudo abrir el archivo CSV")
+                return@launch
+            }
+            val alumnosGrupo = alumnosEvaluacion.value
+            val resultado = SenecaCsvImporter.importarNotasActividad(bytes, actividad, alumnosGrupo)
+            if (!resultado.ok) {
+                _uiState.value = _uiState.value.copy(snackbarMensaje = resultado.mensajeError)
+                return@launch
+            }
+            if (resultado.notasPorAlumno.isEmpty()) {
+                val extra = if (resultado.noEncontrados.isNotEmpty()) {
+                    " (${resultado.noEncontrados.size} alumnos sin coincidencia en el grupo)"
+                } else ""
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = "No se encontraron notas válidas para importar en \"${actividad.nombre}\"$extra"
+                )
+                return@launch
+            }
+            repository.importarNotasActividadBatch(actividad, resultado.notasPorAlumno)
+            val avisoNoEnc = if (resultado.noEncontrados.isNotEmpty()) {
+                " · ${resultado.noEncontrados.size} sin coincidencia"
+            } else ""
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Importadas notas de ${resultado.alumnosActualizados} alumnos en \"${actividad.nombre}\"$avisoNoEnc"
+            )
+        }
     }
 
     fun exportarSdaSeneca(context: Context) {

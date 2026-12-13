@@ -13,9 +13,9 @@ LINUX_ROOT = Path(__file__).resolve().parent.parent
 if str(LINUX_ROOT) not in sys.path:
     sys.path.insert(0, str(LINUX_ROOT))
 
-from cuaderno_zambrano import backup_manager, csv_parser, exporters, seneca_assistant, seneca_bridge
+from cuaderno_zambrano import backup_manager, csv_parser, exporters, seneca_assistant, seneca_bridge, seneca_csv_importer
 from cuaderno_zambrano.database import DatabaseManager
-from cuaderno_zambrano.models import ActividadEvaluacion
+from cuaderno_zambrano.models import ActividadEvaluacion, Alumno
 from cuaderno_zambrano.seneca_assistant import FormatoNotaSeneca
 from cuaderno_zambrano.seneca_bridge import SenecaBridgeServer
 
@@ -477,6 +477,130 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(FormatoNotaSeneca.desde_valor("PUNTO").etiqueta, "Punto (8.5)")
         self.assertEqual(seneca_assistant.formatear_nota(8.5, "PUNTO"), "8.5")
         self.assertEqual(seneca_assistant.formatear_nota(8.6, "ENTERO"), "9")
+
+    def test_duplicar_actividad_a_otro_grupo_solo_nombre_y_criterios_sin_notas(self) -> None:
+        self.db.asegurar_criterios_precargados()
+        alumnos_1a = [
+            Alumno(
+                nombreCompleto="Alonso Pérez, Lucía",
+                primerApellido="Alonso",
+                segundoApellido="Pérez",
+                nombre="Lucía",
+                unidad="1ºA",
+                unidadNormalizada="1A",
+            )
+        ]
+        alumnos_1b = [
+            Alumno(
+                nombreCompleto="Bravo Gómez, Mateo",
+                primerApellido="Bravo",
+                segundoApellido="Gómez",
+                nombre="Mateo",
+                unidad="1ºB",
+                unidadNormalizada="1B",
+            )
+        ]
+        with self.db.conn:
+            self.db._insert_alumnos(alumnos_1a + alumnos_1b)
+        self.db.guardar_asignaciones_unidades_areas({"1ºA": {"Matemáticas"}, "1ºB": {"Lengua"}})
+
+        codigos = ["1.1.a", "2.1.a"]
+        origen = ActividadEvaluacion(
+            nombre="Cálculo Mental 1",
+            area="Matemáticas",
+            curso="1º",
+            grupo="1ºA",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps(codigos),
+        )
+        origen.id = self.db.crear_actividad(origen, codigos, self.db.get_alumnos_evaluacion("1ºA"))
+        self.db.guardar_calificaciones_alumno("Alonso Pérez, Lucía", origen, {"1.1.a": 9.5, "2.1.a": 8.0})
+
+        nuevo_id = self.db.duplicar_actividad(origen, "1ºB")
+        acts_1b = self.db.get_actividades_sda("SA1", "1ºB", "Matemáticas")
+        self.assertEqual(len(acts_1b), 1)
+        copia = acts_1b[0]
+        self.assertEqual(copia.id, nuevo_id)
+        self.assertEqual(copia.nombre, "Cálculo Mental 1")
+        self.assertEqual(json.loads(copia.criteriosCodigosJson), codigos)
+        self.assertIn("Matemáticas", self.db.get_areas_disponibles("1ºB"))
+
+        # Verificar que no se copian notas numéricas del grupo origen
+        notas_copia = [n for n in self.db.get_todas_notas_directo() if n.actividadId == nuevo_id]
+        self.assertTrue(all(n.valor is None for n in notas_copia))
+
+    def test_importar_notas_csv_en_actividad_y_validacion_cabeceras(self) -> None:
+        self.db.asegurar_criterios_precargados()
+        alumnos = [
+            Alumno(
+                nombreCompleto="García López, Lucía",
+                primerApellido="García",
+                segundoApellido="López",
+                nombre="Lucía",
+                unidad="5ºA",
+                unidadNormalizada="5A",
+            ),
+            Alumno(
+                nombreCompleto="Martín Ruiz, Hugo",
+                primerApellido="Martín",
+                segundoApellido="Ruiz",
+                nombre="Hugo",
+                unidad="5ºA",
+                unidadNormalizada="5A",
+            ),
+        ]
+        with self.db.conn:
+            self.db._insert_alumnos(alumnos)
+
+        codigos = ["5.1.a", "5.2.a"]
+        act = ActividadEvaluacion(
+            nombre="Proyecto Ecosistemas",
+            area="Cono",
+            curso="5º",
+            grupo="5ºA",
+            unidadSda="SA2",
+            criteriosCodigosJson=json.dumps(codigos),
+        )
+        act.id = self.db.crear_actividad(act, codigos, alumnos)
+
+        # Cabecera incorrecta sin "Apellidos, Nombre" -> error
+        res_bad_col = seneca_csv_importer.importar_notas_actividad_csv(
+            '"Alumno";"Proyecto Ecosistemas"\n"García López, Lucía";"9,0"'.encode("utf-8"),
+            act,
+            alumnos,
+        )
+        self.assertFalse(res_bad_col.ok)
+        self.assertIn("Apellidos, Nombre", res_bad_col.mensaje_error)
+
+        # Cabecera incorrecta sin nombre exacto de actividad -> error
+        res_bad_act = seneca_csv_importer.importar_notas_actividad_csv(
+            '"Apellidos, Nombre";"Otra Actividad"\n"García López, Lucía";"9,0"'.encode("iso-8859-15"),
+            act,
+            alumnos,
+        )
+        self.assertFalse(res_bad_act.ok)
+        self.assertIn("Proyecto Ecosistemas", res_bad_act.mensaje_error)
+
+        # CSV válido: nota múltiple para Lucía y nota única (aplicada a todos los criterios) para Hugo
+        csv_ok = (
+            '\uFEFF"Apellidos, Nombre";"Proyecto Ecosistemas"\n'
+            '"García López, Lucía";"8.5 · 6.0"\n'
+            '"Martín Ruiz, Hugo";"7,5"\n'
+            '"No Existe, Nadie";"9.0"\n'
+        ).encode("utf-8")
+
+        res_ok = seneca_csv_importer.importar_notas_actividad_csv(csv_ok, act, alumnos)
+        self.assertTrue(res_ok.ok)
+        self.assertEqual(res_ok.alumnos_actualizados, 2)
+        self.assertEqual(res_ok.no_encontrados, ["No Existe, Nadie"])
+
+        self.db.importar_notas_actividad_batch(act, res_ok.notas_por_alumno)
+        notas = [n for n in self.db.get_todas_notas_directo() if n.actividadId == act.id and n.valor is not None]
+        por_clave = {(n.alumnoNombre, n.criterioCodigo): n.valor for n in notas}
+        self.assertEqual(por_clave[("García López, Lucía", "5.1.a")], 8.5)
+        self.assertEqual(por_clave[("García López, Lucía", "5.2.a")], 6.0)
+        self.assertEqual(por_clave[("Martín Ruiz, Hugo", "5.1.a")], 7.5)
+        self.assertEqual(por_clave[("Martín Ruiz, Hugo", "5.2.a")], 7.5)
 
 
 if __name__ == "__main__":

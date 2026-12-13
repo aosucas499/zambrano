@@ -17,8 +17,28 @@ object CsvParser {
      */
     val CHARSET_SENECA: Charset = Charset.forName("ISO-8859-15")
 
+    private fun contarFueraComillas(line: String, sep: Char): Int {
+        var inQuotes = false
+        var count = 0
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            if (c == '\"') {
+                if (inQuotes && i + 1 < line.length && line[i + 1] == '\"') {
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            } else if (c == sep && !inQuotes) {
+                count++
+            }
+            i++
+        }
+        return count
+    }
+
     /**
-     * Divide una línea CSV respetando comillas y caracteres especiales.
+     * Divide una línea CSV respetando comillas y detectando separador fuera de comillas.
      */
     fun parseCsvLine(line: String): List<String> {
         val result = mutableListOf<String>()
@@ -26,8 +46,14 @@ object CsvParser {
         var inQuotes = false
         var i = 0
 
-        // Detección automática del delimitador: coma (,) o punto y coma (;) común en Excel/Séneca en español
-        val delimiter = if (!line.contains(",") && line.contains(";")) ';' else ','
+        val tabs = contarFueraComillas(line, '\t')
+        val semis = contarFueraComillas(line, ';')
+        val commas = contarFueraComillas(line, ',')
+        val delimiter = when {
+            tabs > 0 && tabs >= semis && tabs >= commas -> '\t'
+            semis > 0 && semis >= commas -> ';'
+            else -> ','
+        }
 
         while (i < line.length) {
             val c = line[i]

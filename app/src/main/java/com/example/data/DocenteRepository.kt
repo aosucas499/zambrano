@@ -377,6 +377,65 @@ class DocenteRepository(
         evaluacionDao.guardarNotasUnicas(notasAGuardar)
     }
 
+    suspend fun importarNotasActividadBatch(
+        actividad: ActividadEvaluacion,
+        notasPorAlumno: Map<String, Map<String, Double?>>
+    ) = withContext(Dispatchers.IO) {
+        val notasAGuardar = mutableListOf<NotaEvaluacion>()
+        notasPorAlumno.forEach { (alumnoNombre, mapa) ->
+            mapa.forEach { (criterio, valor) ->
+                notasAGuardar.add(
+                    NotaEvaluacion(
+                        alumnoNombre = alumnoNombre,
+                        actividadId = actividad.id,
+                        area = actividad.area,
+                        curso = actividad.curso,
+                        grupo = actividad.grupo,
+                        unidadSda = actividad.unidadSda,
+                        criterioCodigo = criterio,
+                        valor = valor
+                    )
+                )
+            }
+        }
+        if (notasAGuardar.isNotEmpty()) {
+            evaluacionDao.guardarNotasUnicas(notasAGuardar)
+        }
+    }
+
+    suspend fun duplicarActividad(
+        origen: ActividadEvaluacion,
+        grupoDestino: String
+    ): Long = withContext(Dispatchers.IO) {
+        val normDestino = CsvParser.normalizarUnidad(grupoDestino)
+        val alumnosDestino = alumnoDao.getAllDirecto().filter {
+            it.unidad.equals(grupoDestino, ignoreCase = true) ||
+                it.unidadNormalizada.equals(grupoDestino, ignoreCase = true) ||
+                it.unidadNormalizada.equals(normDestino, ignoreCase = true)
+        }
+        val criteriosCodigos = try {
+            val arr = org.json.JSONArray(origen.criteriosCodigosJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val c = arr.optString(i).trim()
+                    if (c.isNotBlank()) add(c)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val copia = ActividadEvaluacion(
+            nombre = origen.nombre,
+            area = origen.area,
+            curso = CsvParser.extraerCursoNumero(grupoDestino),
+            grupo = grupoDestino,
+            unidadSda = origen.unidadSda,
+            criteriosCodigosJson = origen.criteriosCodigosJson,
+            fechaCreacion = System.currentTimeMillis()
+        )
+        crearActividad(copia, criteriosCodigos, alumnosDestino)
+    }
+
     suspend fun eliminarActividad(actividadId: Long) = withContext(Dispatchers.IO) {
         evaluacionDao.deleteNotasPorActividad(actividadId)
         evaluacionDao.deleteActividad(actividadId)

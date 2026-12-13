@@ -270,6 +270,7 @@ class MainActivity : ComponentActivity() {
                                 onEliminarActividad = { id, nom -> viewModel.eliminarActividad(id, nom) },
                                 onCalificarAlumno = { alu, act -> viewModel.abrirCalificacion(alu, act) },
                                 onExportarSeneca = { viewModel.exportarSdaSeneca(context) },
+                                onImportarNotasCsv = { uri, act -> viewModel.importarNotasActividadCsv(context, uri, act) },
                                 onAbrirAsistenteSeneca = { viewModel.abrirAsistenteSenecaWeb() },
                                 onExportarPdfGlobal = { viewModel.exportarPdfGlobal(context) },
                                 onAbrirGestionActividades = { viewModel.abrirGestionActividadesDialog() },
@@ -348,10 +349,14 @@ class MainActivity : ComponentActivity() {
                         if (alumnoCalificando != null && actividadCalificando != null) {
                             CalificarAlumnoDialog(
                                 alumno = alumnoCalificando,
+                                alumnosLista = alumnosEvaluacion,
                                 actividad = actividadCalificando,
                                 criteriosCatalogo = criteriosEvaluacion,
                                 notasActuales = notasEvaluacion,
                                 onDismiss = { viewModel.cerrarCalificacion() },
+                                onCambiarAlumno = { siguiente, calificaciones ->
+                                    viewModel.guardarYCambiarAlumno(siguiente, calificaciones)
+                                },
                                 onGuardar = { calificaciones ->
                                     viewModel.guardarCalificacionesAlumno(calificaciones)
                                 }
@@ -362,6 +367,10 @@ class MainActivity : ComponentActivity() {
                         if (uiState.mostrarGestionActividadesDialog) {
                             GestionActividadesDialog(
                                 actividades = todasLasActividades,
+                                cursosDisponibles = cursosEvaluacion,
+                                onDuplicarActividad = { act, destino ->
+                                    viewModel.duplicarActividad(act, destino)
+                                },
                                 onEliminarActividad = { id, nom -> viewModel.eliminarActividad(id, nom) },
                                 onDismiss = { viewModel.cerrarGestionActividadesDialog() }
                             )

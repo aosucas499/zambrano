@@ -662,6 +662,32 @@ class DatabaseManager:
                 )
             return act_id
 
+    def duplicar_actividad(self, origen: ActividadEvaluacion, grupo_destino: str) -> int:
+        destino = grupo_destino.strip()
+        if not destino:
+            raise ValueError("El grupo de destino no puede estar vacío.")
+        curso_dest = csv_parser.extraer_curso_numero(destino)
+        try:
+            codigos = [str(c) for c in json.loads(origen.criteriosCodigosJson or "[]")]
+        except Exception:
+            codigos = []
+
+        alumnos_dest = self.get_alumnos_evaluacion(destino)
+        asignaciones = self.get_asignaciones_unidades_areas()
+        if destino in asignaciones and asignaciones[destino] and origen.area not in asignaciones[destino]:
+            asignaciones[destino].add(origen.area)
+            self.guardar_asignaciones_unidades_areas(asignaciones)
+
+        copia = ActividadEvaluacion(
+            nombre=origen.nombre,
+            area=origen.area,
+            curso=curso_dest,
+            grupo=destino,
+            unidadSda=origen.unidadSda,
+            criteriosCodigosJson=origen.criteriosCodigosJson,
+        )
+        return self.crear_actividad(copia, codigos, alumnos_dest)
+
     def eliminar_actividad(self, actividad_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM notas_evaluacion WHERE actividadId = ?", (actividad_id,))
@@ -687,22 +713,34 @@ class DatabaseManager:
         self, alumno_nombre: str, actividad: ActividadEvaluacion, nuevas_notas: dict[str, Optional[float]]
     ) -> None:
         with self.conn:
-            for criterio, valor in nuevas_notas.items():
+            self._guardar_calificaciones_alumno_en_conexion(alumno_nombre, actividad, nuevas_notas)
+
+    def importar_notas_actividad_batch(
+        self, actividad: ActividadEvaluacion, notas_por_alumno: dict[str, dict[str, Optional[float]]]
+    ) -> None:
+        with self.conn:
+            for alumno_nombre, mapa_notas in notas_por_alumno.items():
+                self._guardar_calificaciones_alumno_en_conexion(alumno_nombre, actividad, mapa_notas)
+
+    def _guardar_calificaciones_alumno_en_conexion(
+        self, alumno_nombre: str, actividad: ActividadEvaluacion, nuevas_notas: dict[str, Optional[float]]
+    ) -> None:
+        for criterio, valor in nuevas_notas.items():
+            self.conn.execute(
+                """
+                DELETE FROM notas_evaluacion
+                WHERE LOWER(alumnoNombre) = LOWER(?) AND actividadId = ? AND criterioCodigo = ?
+                """,
+                (alumno_nombre, actividad.id, criterio),
+            )
+            if valor is not None:
                 self.conn.execute(
                     """
-                    DELETE FROM notas_evaluacion
-                    WHERE LOWER(alumnoNombre) = LOWER(?) AND actividadId = ? AND criterioCodigo = ?
+                    INSERT INTO notas_evaluacion (alumnoNombre, actividadId, area, curso, grupo, unidadSda, criterioCodigo, valor)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (alumno_nombre, actividad.id, criterio),
+                    (alumno_nombre, actividad.id, actividad.area, actividad.curso, actividad.grupo, actividad.unidadSda, criterio, valor),
                 )
-                if valor is not None:
-                    self.conn.execute(
-                        """
-                        INSERT INTO notas_evaluacion (alumnoNombre, actividadId, area, curso, grupo, unidadSda, criterioCodigo, valor)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (alumno_nombre, actividad.id, actividad.area, actividad.curso, actividad.grupo, actividad.unidadSda, criterio, valor),
-                    )
 
     def calcular_filas_globales(
         self, alumnos: list[Alumno], criterios: list[CriterioEvaluacion], notas: list[NotaEvaluacion]
