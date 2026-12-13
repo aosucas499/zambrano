@@ -462,6 +462,9 @@ class EvaluacionView(QWidget):
             on_duplicated=lambda msg: (self._render_contenido(), self.on_toast(msg)),
             on_edited=lambda msg: (self._render_contenido(), self.on_toast(msg)),
             on_copied_next_sda=lambda msg: (self._render_contenido(), self.on_toast(msg)),
+            grupo_inicial=self.grupo_seleccionado,
+            area_inicial=self.area_seleccionada,
+            sda_inicial=self.unidad_sda,
             parent=self,
         )
         dlg.exec()

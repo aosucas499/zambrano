@@ -23,6 +23,29 @@ object ActividadEdicionHelper {
         return "SA${num + 1}"
     }
 
+    private fun esComodinFiltro(valor: String?): Boolean {
+        val norm = valor?.trim()?.lowercase().orEmpty()
+        return norm.isEmpty() || norm == "todos" || norm == "todas"
+    }
+
+    fun filtrarActividades(
+        actividades: List<ActividadEvaluacion>,
+        filtroGrupo: String? = null,
+        filtroArea: String? = null,
+        filtroSda: String? = null
+    ): List<ActividadEvaluacion> {
+        val gNorm = if (esComodinFiltro(filtroGrupo)) null else filtroGrupo!!.trim().lowercase()
+        val aNorm = if (esComodinFiltro(filtroArea)) null else filtroArea!!.trim().lowercase()
+        val sNorm = if (esComodinFiltro(filtroSda)) null else filtroSda!!.trim().lowercase()
+
+        return actividades.filter { act ->
+            val okGrupo = gNorm == null || act.grupo.trim().lowercase() == gNorm
+            val okArea = aNorm == null || act.area.trim().lowercase() == aNorm
+            val okSda = sNorm == null || act.unidadSda.trim().lowercase() == sNorm
+            okGrupo && okArea && okSda
+        }
+    }
+
     fun existeNombreActividadEnGrupoYSda(
         actividades: List<ActividadEvaluacion>,
         nombre: String,

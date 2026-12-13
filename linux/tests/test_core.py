@@ -822,6 +822,26 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.copiar_actividad_a_siguiente_sda(act_sa12)
 
+    def test_filtrar_actividades_por_grupo_area_y_sda(self) -> None:
+        acts = [
+            ActividadEvaluacion(id=1, nombre="A1", area="Inglés", curso="1º", grupo="1ºA", unidadSda="SA1"),
+            ActividadEvaluacion(id=2, nombre="A2", area="Inglés", curso="1º", grupo="1ºA", unidadSda="SA4"),
+            ActividadEvaluacion(id=3, nombre="A3", area="Inglés", curso="1º", grupo="1ºB", unidadSda="SA4"),
+            ActividadEvaluacion(id=4, nombre="A4", area="Lengua", curso="1º", grupo="1ºA", unidadSda="SA4"),
+        ]
+
+        exacto = self.db.filtrar_actividades(acts, " 1ºa ", "inglés", "SA4")
+        self.assertEqual([a.id for a in exacto], [2])
+
+        todas_sda = self.db.filtrar_actividades(acts, "1ºA", "Inglés", "Todas")
+        self.assertEqual([a.id for a in todas_sda], [1, 2])
+
+        todas_areas = self.db.filtrar_actividades(acts, "1ºA", "", "SA4")
+        self.assertEqual([a.id for a in todas_areas], [2, 4])
+
+        todas = self.db.filtrar_actividades(acts, "Todos", "Todas", None)
+        self.assertEqual([a.id for a in todas], [1, 2, 3, 4])
+
 
 if __name__ == "__main__":
     unittest.main()

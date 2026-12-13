@@ -774,6 +774,31 @@ class DatabaseManager:
             return None
         return f"SA{num + 1}"
 
+    @staticmethod
+    def _es_comodin_filtro(valor: Optional[str]) -> bool:
+        norm = (valor or "").strip().lower()
+        return norm in ("", "todos", "todas")
+
+    @classmethod
+    def filtrar_actividades(
+        cls,
+        actividades: list[ActividadEvaluacion],
+        filtro_grupo: Optional[str] = None,
+        filtro_area: Optional[str] = None,
+        filtro_sda: Optional[str] = None,
+    ) -> list[ActividadEvaluacion]:
+        g_norm = None if cls._es_comodin_filtro(filtro_grupo) else (filtro_grupo or "").strip().lower()
+        a_norm = None if cls._es_comodin_filtro(filtro_area) else (filtro_area or "").strip().lower()
+        s_norm = None if cls._es_comodin_filtro(filtro_sda) else (filtro_sda or "").strip().lower()
+
+        return [
+            act
+            for act in actividades
+            if (g_norm is None or (act.grupo or "").strip().lower() == g_norm)
+            and (a_norm is None or (act.area or "").strip().lower() == a_norm)
+            and (s_norm is None or (act.unidadSda or "").strip().lower() == s_norm)
+        ]
+
     def copiar_actividad_a_siguiente_sda(
         self, origen: ActividadEvaluacion, nuevo_nombre: Optional[str] = None
     ) -> int:

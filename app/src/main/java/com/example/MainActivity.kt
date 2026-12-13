@@ -371,6 +371,10 @@ class MainActivity : ComponentActivity() {
                             GestionActividadesDialog(
                                 actividades = todasLasActividades,
                                 cursosDisponibles = cursosEvaluacion,
+                                areasDisponibles = areasEvaluacion,
+                                cursoInicial = uiState.evaluacionCursoSeleccionado.ifBlank { cursosEvaluacion.firstOrNull().orEmpty() },
+                                areaInicial = uiState.evaluacionAreaSeleccionada.ifBlank { areasEvaluacion.firstOrNull().orEmpty() },
+                                sdaInicial = uiState.evaluacionUnidadSda.ifBlank { "SA1" },
                                 criteriosCatalogo = todosLosCriterios,
                                 actividadesConNotasIds = actividadesConNotasIds,
                                 onEditarActividad = { act, nuevoNombre, nuevosCriterios ->

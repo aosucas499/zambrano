@@ -1238,6 +1238,9 @@ class GestionActividadesDialog(QDialog):
         on_duplicated: Optional[Callable[[str], None]] = None,
         on_edited: Optional[Callable[[str], None]] = None,
         on_copied_next_sda: Optional[Callable[[str], None]] = None,
+        grupo_inicial: str = "",
+        area_inicial: str = "",
+        sda_inicial: str = "",
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
@@ -1246,13 +1249,59 @@ class GestionActividadesDialog(QDialog):
         self.on_duplicated = on_duplicated or on_deleted
         self.on_edited = on_edited or on_deleted
         self.on_copied_next_sda = on_copied_next_sda or self.on_duplicated
+        self.filtro_grupo = (grupo_inicial or "").strip()
+        self.filtro_area = (area_inicial or "").strip()
+        self.filtro_sda = (sda_inicial or "").strip()
+
         self.setWindowTitle("Gestión de Actividades de Evaluación")
-        self.setMinimumSize(720, 520)
+        self.setMinimumSize(760, 560)
 
         layout = QVBoxLayout(self)
         layout.addWidget(
-            QLabel("Lista completa de actividades creadas (puedes copiar a siguiente SdA, editar, duplicar grupo o eliminar):")
+            QLabel("Filtra por curso, área o SdA; copia a siguiente SdA, edita, duplica grupo o elimina:")
         )
+
+        filter_card = QFrame()
+        filter_card.setProperty("class", "card")
+        fc_lay = QVBoxLayout(filter_card)
+        fc_lay.setContentsMargins(12, 10, 12, 10)
+        fc_lay.setSpacing(8)
+
+        row_filters = QHBoxLayout()
+        row_filters.addWidget(QLabel("<b>Curso:</b>"))
+        self.cmb_filtro_grupo = QComboBox()
+        self.cmb_filtro_grupo.setMinimumWidth(140)
+        self.cmb_filtro_grupo.currentIndexChanged.connect(self._on_filtro_cambiado)
+        row_filters.addWidget(self.cmb_filtro_grupo)
+
+        row_filters.addSpacing(10)
+        row_filters.addWidget(QLabel("<b>Área:</b>"))
+        self.cmb_filtro_area = QComboBox()
+        self.cmb_filtro_area.setMinimumWidth(150)
+        self.cmb_filtro_area.currentIndexChanged.connect(self._on_filtro_cambiado)
+        row_filters.addWidget(self.cmb_filtro_area)
+
+        row_filters.addSpacing(10)
+        row_filters.addWidget(QLabel("<b>SdA:</b>"))
+        self.cmb_filtro_sda = QComboBox()
+        self.cmb_filtro_sda.setMinimumWidth(115)
+        self.cmb_filtro_sda.addItem("Todas", "")
+        for i in range(1, 13):
+            self.cmb_filtro_sda.addItem(f"SdA {i}", f"SA{i}")
+        self.cmb_filtro_sda.currentIndexChanged.connect(self._on_filtro_cambiado)
+        row_filters.addWidget(self.cmb_filtro_sda)
+
+        row_filters.addStretch()
+        self.btn_ver_todas = QPushButton("Ver todas")
+        self.btn_ver_todas.setProperty("class", "outlinedBtn")
+        self.btn_ver_todas.clicked.connect(self._limpiar_filtros)
+        row_filters.addWidget(self.btn_ver_todas)
+        fc_lay.addLayout(row_filters)
+
+        self.lbl_conteo_filtros = QLabel()
+        self.lbl_conteo_filtros.setStyleSheet("color:#1565C0; font-size:12px; font-weight:600;")
+        fc_lay.addWidget(self.lbl_conteo_filtros)
+        layout.addWidget(filter_card)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -1270,6 +1319,72 @@ class GestionActividadesDialog(QDialog):
         row.addWidget(btn_close)
         layout.addLayout(row)
 
+        self._sincronizar_combos_filtro(self.db.get_todas_actividades_directo())
+        self._recargar()
+
+    def _sincronizar_combos_filtro(self, todas: list[ActividadEvaluacion]) -> None:
+        grupos_map: dict[str, str] = {}
+        for g in (self.db.get_todas_unidades() + [a.grupo for a in todas] + [self.filtro_grupo]):
+            gl = (g or "").strip()
+            if gl and gl.lower() not in grupos_map:
+                grupos_map[gl.lower()] = gl
+        grupos = sorted(grupos_map.values(), key=str.lower)
+
+        areas_base = (
+            self.db.get_areas_disponibles(self.filtro_grupo)
+            + self.db.get_areas_disponibles("")
+            + [a.area for a in todas]
+            + [self.filtro_area]
+        )
+        areas_map: dict[str, str] = {}
+        for a in areas_base:
+            al = (a or "").strip()
+            if al and al.lower() not in areas_map:
+                areas_map[al.lower()] = al
+        areas = sorted(areas_map.values(), key=str.lower)
+
+        self.cmb_filtro_grupo.blockSignals(True)
+        self.cmb_filtro_grupo.clear()
+        self.cmb_filtro_grupo.addItem("Todos", "")
+        for g in grupos:
+            self.cmb_filtro_grupo.addItem(g, g)
+        idx_g = self._buscar_data_ci(self.cmb_filtro_grupo, self.filtro_grupo)
+        self.cmb_filtro_grupo.setCurrentIndex(idx_g if idx_g >= 0 else 0)
+        self.cmb_filtro_grupo.blockSignals(False)
+
+        self.cmb_filtro_area.blockSignals(True)
+        self.cmb_filtro_area.clear()
+        self.cmb_filtro_area.addItem("Todas", "")
+        for a in areas:
+            self.cmb_filtro_area.addItem(a, a)
+        idx_a = self._buscar_data_ci(self.cmb_filtro_area, self.filtro_area)
+        self.cmb_filtro_area.setCurrentIndex(idx_a if idx_a >= 0 else 0)
+        self.cmb_filtro_area.blockSignals(False)
+
+        self.cmb_filtro_sda.blockSignals(True)
+        idx_s = self._buscar_data_ci(self.cmb_filtro_sda, self.filtro_sda)
+        self.cmb_filtro_sda.setCurrentIndex(idx_s if idx_s >= 0 else 0)
+        self.cmb_filtro_sda.blockSignals(False)
+
+    @staticmethod
+    def _buscar_data_ci(combo: QComboBox, valor: str) -> int:
+        objetivo = (valor or "").strip().lower()
+        for i in range(combo.count()):
+            if str(combo.itemData(i) or "").strip().lower() == objetivo:
+                return i
+        return -1
+
+    def _on_filtro_cambiado(self) -> None:
+        self.filtro_grupo = str(self.cmb_filtro_grupo.currentData() or "").strip()
+        self.filtro_area = str(self.cmb_filtro_area.currentData() or "").strip()
+        self.filtro_sda = str(self.cmb_filtro_sda.currentData() or "").strip()
+        self._recargar()
+
+    def _limpiar_filtros(self) -> None:
+        self.filtro_grupo = ""
+        self.filtro_area = ""
+        self.filtro_sda = ""
+        self._sincronizar_combos_filtro(self.db.get_todas_actividades_directo())
         self._recargar()
 
     def _recargar(self):
@@ -1278,11 +1393,42 @@ class GestionActividadesDialog(QDialog):
             if it.widget():
                 it.widget().deleteLater()
 
-        actividades = self.db.get_todas_actividades_directo()
-        if not actividades:
+        todas = self.db.get_todas_actividades_directo()
+        self._sincronizar_combos_filtro(todas)
+        actividades = self.db.filtrar_actividades(
+            todas,
+            filtro_grupo=self.filtro_grupo,
+            filtro_area=self.filtro_area,
+            filtro_sda=self.filtro_sda,
+        )
+        hay_filtro = bool(self.filtro_grupo or self.filtro_area or self.filtro_sda)
+        self.btn_ver_todas.setVisible(hay_filtro)
+        if hay_filtro:
+            self.lbl_conteo_filtros.setText(f"Mostrando {len(actividades)} de {len(todas)} actividades")
+        else:
+            self.lbl_conteo_filtros.setText(f"Total: {len(todas)} actividades")
+
+        if not todas:
             lbl = QLabel("No hay actividades creadas todavía. Crea una desde la pestaña 'Por SdAs (Actividades)'.")
             lbl.setStyleSheet("color:#64748B; padding:16px;")
             self.list_lay.addWidget(lbl)
+            return
+
+        if not actividades:
+            empty_card = QFrame()
+            empty_card.setProperty("class", "card")
+            empty_lay = QVBoxLayout(empty_card)
+            empty_lay.setContentsMargins(18, 18, 18, 18)
+            empty_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_empty = QLabel("No hay actividades para los filtros seleccionados.")
+            lbl_empty.setStyleSheet("color:#64748B; font-size:13px;")
+            btn_reset = QPushButton(f"Mostrar todas ({len(todas)})")
+            btn_reset.setProperty("class", "primaryBtn")
+            btn_reset.clicked.connect(self._limpiar_filtros)
+            empty_lay.addWidget(lbl_empty, 0, Qt.AlignmentFlag.AlignCenter)
+            empty_lay.addSpacing(8)
+            empty_lay.addWidget(btn_reset, 0, Qt.AlignmentFlag.AlignCenter)
+            self.list_lay.addWidget(empty_card)
             return
 
         for act in actividades:

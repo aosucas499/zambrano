@@ -129,4 +129,26 @@ class ActividadEdicionHelperTest {
         assertEquals(null, ActividadEdicionHelper.calcularSiguienteSda("SA12"))
         assertEquals(null, ActividadEdicionHelper.calcularSiguienteSda("sin_numero"))
     }
+
+    @Test
+    fun filtrarActividadesFiltraPorGrupoAreaYSdaYSoportaComodinTodos() {
+        val lista = listOf(
+            actividadBase.copy(id = 1L, nombre = "A1", grupo = "1ºA", area = "Inglés", unidadSda = "SA1"),
+            actividadBase.copy(id = 2L, nombre = "A2", grupo = "1ºA", area = "Inglés", unidadSda = "SA4"),
+            actividadBase.copy(id = 3L, nombre = "A3", grupo = "1ºB", area = "Inglés", unidadSda = "SA4"),
+            actividadBase.copy(id = 4L, nombre = "A4", grupo = "1ºA", area = "Lengua", unidadSda = "SA4")
+        )
+
+        val exacto = ActividadEdicionHelper.filtrarActividades(lista, " 1ºa ", "inglés", "SA4")
+        assertEquals(listOf(2L), exacto.map { it.id })
+
+        val todasSda = ActividadEdicionHelper.filtrarActividades(lista, "1ºA", "Inglés", "Todas")
+        assertEquals(listOf(1L, 2L), todasSda.map { it.id })
+
+        val todasAreas = ActividadEdicionHelper.filtrarActividades(lista, "1ºA", "", "SA4")
+        assertEquals(listOf(2L, 4L), todasAreas.map { it.id })
+
+        val sinFiltros = ActividadEdicionHelper.filtrarActividades(lista, "Todos", "Todas", null)
+        assertEquals(listOf(1L, 2L, 3L, 4L), sinFiltros.map { it.id })
+    }
 }
