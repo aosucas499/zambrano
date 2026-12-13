@@ -3,16 +3,19 @@ package com.example.ui.components
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -54,11 +57,13 @@ fun GestionActividadesDialog(
     criteriosCatalogo: List<CriterioEvaluacion>,
     actividadesConNotasIds: Set<Long>,
     onEditarActividad: (ActividadEvaluacion, String, List<String>) -> Unit,
+    onCopiarSiguienteSda: (ActividadEvaluacion, String) -> Unit,
     onDuplicarActividad: (ActividadEvaluacion, String) -> Unit,
     onEliminarActividad: (Long, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var actividadAEditar by remember { mutableStateOf<ActividadEvaluacion?>(null) }
+    var actividadASiguienteSda by remember { mutableStateOf<ActividadEvaluacion?>(null) }
     var actividadADuplicar by remember { mutableStateOf<ActividadEvaluacion?>(null) }
 
     AlertDialog(
@@ -71,7 +76,7 @@ fun GestionActividadesDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Edita nombre y criterios, duplica a otro grupo o elimina actividades",
+                    text = "Edita, copia a la siguiente SdA, duplica a otro grupo o elimina actividades",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -89,12 +94,15 @@ fun GestionActividadesDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 360.dp)
+                        .heightIn(max = 380.dp)
                 ) {
                     items(actividades, key = { it.id }) { act ->
                         val criterios = remember(act.criteriosCodigosJson) {
                             val lista = ActividadEdicionHelper.parsearCodigosCriteriosJson(act.criteriosCodigosJson)
                             if (lista.isEmpty()) "—" else lista.joinToString(", ")
+                        }
+                        val siguienteSda = remember(act.unidadSda) {
+                            ActividadEdicionHelper.calcularSiguienteSda(act.unidadSda)
                         }
 
                         Card(
@@ -105,32 +113,56 @@ fun GestionActividadesDialog(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                             )
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = act.nombre,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${act.unidadSda.replace("SA", "SdA ")} • ${act.area} (${act.grupo})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Criterios: $criterios",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = act.nombre,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${act.unidadSda.replace("SA", "SdA ")} • ${act.area} (${act.grupo})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Criterios: $criterios",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = { actividadASiguienteSda = act },
+                                        enabled = siguienteSda != null,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("btn_copiar_siguiente_sda_${act.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = if (siguienteSda != null)
+                                                "Copiar actividad a ${siguienteSda.replace("SA", "SdA ")}"
+                                            else
+                                                "No hay siguiente SdA después de SdA 12",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = siguienteSda?.replace("SA", "SdA ") ?: "Fin SdA",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { actividadAEditar = act },
                                         modifier = Modifier
@@ -200,6 +232,26 @@ fun GestionActividadesDialog(
                 actividadAEditar = null
             }
         )
+    }
+
+    actividadASiguienteSda?.let { origen ->
+        val siguienteSda = remember(origen.unidadSda) {
+            ActividadEdicionHelper.calcularSiguienteSda(origen.unidadSda)
+        }
+        if (siguienteSda != null) {
+            CopiarSiguienteSdaDialog(
+                origen = origen,
+                siguienteSda = siguienteSda,
+                actividadesExistentes = actividades,
+                onDismiss = { actividadASiguienteSda = null },
+                onConfirmar = { nombreFinal ->
+                    onCopiarSiguienteSda(origen, nombreFinal)
+                    actividadASiguienteSda = null
+                }
+            )
+        } else {
+            actividadASiguienteSda = null
+        }
     }
 
     actividadADuplicar?.let { origen ->
@@ -548,4 +600,91 @@ fun EditarActividadDialog(
         }
     )
 }
+
+@Composable
+fun CopiarSiguienteSdaDialog(
+    origen: ActividadEvaluacion,
+    siguienteSda: String,
+    actividadesExistentes: List<ActividadEvaluacion>,
+    onDismiss: () -> Unit,
+    onConfirmar: (String) -> Unit
+) {
+    var nombre by remember(origen.id, siguienteSda) { mutableStateOf(origen.nombre) }
+    val sdaOrigenLbl = origen.unidadSda.replace("SA", "SdA ")
+    val sdaDestLbl = siguienteSda.replace("SA", "SdA ")
+    val criteriosTxt = remember(origen.criteriosCodigosJson) {
+        val lista = ActividadEdicionHelper.parsearCodigosCriteriosJson(origen.criteriosCodigosJson)
+        if (lista.isEmpty()) "—" else lista.joinToString(", ")
+    }
+    val nombreDuplicado = remember(nombre, actividadesExistentes, origen.grupo, siguienteSda) {
+        ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+            actividades = actividadesExistentes,
+            nombre = nombre,
+            grupo = origen.grupo,
+            unidadSda = siguienteSda
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = "Copiar a siguiente SdA",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$sdaOrigenLbl → $sdaDestLbl • ${origen.area} (${origen.grupo})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Se copiarán asignatura, curso/grupo y criterios seleccionados (sin notas de alumnos). Puedes conservar o cambiar el nombre:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Criterios: $criteriosTxt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = nombre,
+                    onValueChange = { nombre = it },
+                    label = { Text("Nombre en $sdaDestLbl") },
+                    singleLine = true,
+                    isError = nombreDuplicado,
+                    supportingText = if (nombreDuplicado) {
+                        { Text("Ya existe una actividad con ese nombre en ${origen.grupo} ($sdaDestLbl)") }
+                    } else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_nombre_siguiente_sda")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmar(nombre.trim()) },
+                enabled = nombre.isNotBlank() && !nombreDuplicado,
+                modifier = Modifier.testTag("btn_confirmar_copiar_siguiente_sda")
+            ) {
+                Text("Copiar a $sdaDestLbl")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
 

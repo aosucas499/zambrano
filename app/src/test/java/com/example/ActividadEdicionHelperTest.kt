@@ -120,4 +120,13 @@ class ActividadEdicionHelperTest {
             )
         )
     }
+
+    @Test
+    fun calcularSiguienteSdaAvanzaHastaSa12YSeDetieneEnSa12() {
+        assertEquals("SA2", ActividadEdicionHelper.calcularSiguienteSda("SA1"))
+        assertEquals("SA5", ActividadEdicionHelper.calcularSiguienteSda("SA4"))
+        assertEquals("SA12", ActividadEdicionHelper.calcularSiguienteSda("SA11"))
+        assertEquals(null, ActividadEdicionHelper.calcularSiguienteSda("SA12"))
+        assertEquals(null, ActividadEdicionHelper.calcularSiguienteSda("sin_numero"))
+    }
 }

@@ -16,6 +16,13 @@ object ActividadEdicionHelper {
     fun normalizarNombreActividad(nombre: String): String =
         nombre.trim().replace(Regex("""\s+"""), " ").lowercase()
 
+    fun calcularSiguienteSda(unidadSdaActual: String): String? {
+        val match = Regex("""(\d+)""").find(unidadSdaActual.trim()) ?: return null
+        val num = match.value.toIntOrNull() ?: return null
+        if (num < 1 || num >= 12) return null
+        return "SA${num + 1}"
+    }
+
     fun existeNombreActividadEnGrupoYSda(
         actividades: List<ActividadEvaluacion>,
         nombre: String,

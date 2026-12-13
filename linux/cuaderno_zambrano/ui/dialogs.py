@@ -1117,6 +1117,119 @@ class EditarActividadDialog(QDialog):
         return res
 
 
+def _calcular_siguiente_sda(unidad_sda_actual: str) -> Optional[str]:
+    import re
+    m = re.search(r"(\d+)", (unidad_sda_actual or "").strip())
+    if not m:
+        return None
+    num = int(m.group(1))
+    if num < 1 or num >= 12:
+        return None
+    return f"SA{num + 1}"
+
+
+class CopiarSiguienteSdaDialog(QDialog):
+    def __init__(
+        self,
+        origen: ActividadEvaluacion,
+        siguiente_sda: str,
+        actividades_existentes: list[ActividadEvaluacion] | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.origen = origen
+        self.siguiente_sda = siguiente_sda
+        self.actividades_existentes = list(actividades_existentes or [])
+        self.setWindowTitle("Copiar a siguiente SdA")
+        self.setMinimumWidth(480)
+
+        sda_orig_lbl = origen.unidadSda.replace("SA", "SdA ")
+        sda_dest_lbl = siguiente_sda.replace("SA", "SdA ")
+
+        layout = QVBoxLayout(self)
+        lbl_info = QLabel(
+            f"<b>{origen.nombre}</b><br>"
+            f"<span style='color:#1565C0;'>{sda_orig_lbl} → {sda_dest_lbl} • {origen.area} ({origen.grupo})</span>"
+        )
+        lbl_info.setWordWrap(True)
+        layout.addWidget(lbl_info)
+
+        lbl_note = QLabel(
+            "Se copiarán asignatura, curso/grupo y criterios (sin notas de alumnos). "
+            "Puedes conservar o cambiar el nombre antes de copiar:"
+        )
+        lbl_note.setStyleSheet("color:#64748B; font-size:12px;")
+        lbl_note.setWordWrap(True)
+        layout.addWidget(lbl_note)
+
+        try:
+            crits_txt = ", ".join(json.loads(origen.criteriosCodigosJson)) or "—"
+        except Exception:
+            crits_txt = "—"
+        lbl_crits = QLabel(f"Criterios: {crits_txt}")
+        lbl_crits.setWordWrap(True)
+        lbl_crits.setStyleSheet("color:#475569; font-size:11px;")
+        layout.addWidget(lbl_crits)
+
+        layout.addWidget(QLabel(f"<b>Nombre en {sda_dest_lbl}:</b>"))
+        self.txt_nombre = QLineEdit(origen.nombre)
+        self.txt_nombre.setPlaceholderText("Nombre de la actividad")
+        self.txt_nombre.textChanged.connect(self._comprobar_nombre_duplicado)
+        layout.addWidget(self.txt_nombre)
+
+        self.lbl_error_nombre = QLabel()
+        self.lbl_error_nombre.setStyleSheet("color:#C62828; font-size:12px;")
+        self.lbl_error_nombre.setWordWrap(True)
+        self.lbl_error_nombre.setVisible(False)
+        layout.addWidget(self.lbl_error_nombre)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.btn_ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.btn_ok.setText(f"Copiar a {sda_dest_lbl}")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._validar)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._comprobar_nombre_duplicado()
+
+    def _es_nombre_duplicado(self) -> bool:
+        return _existe_nombre_actividad_en_grupo_y_sda(
+            self.actividades_existentes,
+            self.txt_nombre.text(),
+            self.origen.grupo,
+            self.siguiente_sda,
+        )
+
+    def _comprobar_nombre_duplicado(self) -> None:
+        duplicado = self._es_nombre_duplicado()
+        vacio = not self.txt_nombre.text().strip()
+        if duplicado:
+            sda_dest_lbl = self.siguiente_sda.replace("SA", "SdA ")
+            self.lbl_error_nombre.setText(
+                f"Ya existe una actividad con ese nombre en {self.origen.grupo} ({sda_dest_lbl})."
+            )
+        self.lbl_error_nombre.setVisible(duplicado)
+        if hasattr(self, "btn_ok") and self.btn_ok is not None:
+            self.btn_ok.setEnabled(not duplicado and not vacio)
+
+    def _validar(self) -> None:
+        if not self.txt_nombre.text().strip():
+            QMessageBox.warning(self, "Faltan datos", "Introduce un nombre para la actividad.")
+            return
+        if self._es_nombre_duplicado():
+            sda_dest_lbl = self.siguiente_sda.replace("SA", "SdA ")
+            QMessageBox.warning(
+                self,
+                "Nombre duplicado",
+                f"Ya existe una actividad con ese nombre en {self.origen.grupo} ({sda_dest_lbl}).",
+            )
+            return
+        self.accept()
+
+    def get_nombre(self) -> str:
+        return self.txt_nombre.text().strip()
+
+
 class GestionActividadesDialog(QDialog):
     def __init__(
         self,
@@ -1124,6 +1237,7 @@ class GestionActividadesDialog(QDialog):
         on_deleted: Callable[[str], None],
         on_duplicated: Optional[Callable[[str], None]] = None,
         on_edited: Optional[Callable[[str], None]] = None,
+        on_copied_next_sda: Optional[Callable[[str], None]] = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
@@ -1131,12 +1245,13 @@ class GestionActividadesDialog(QDialog):
         self.on_deleted = on_deleted
         self.on_duplicated = on_duplicated or on_deleted
         self.on_edited = on_edited or on_deleted
+        self.on_copied_next_sda = on_copied_next_sda or self.on_duplicated
         self.setWindowTitle("Gestión de Actividades de Evaluación")
-        self.setMinimumSize(680, 500)
+        self.setMinimumSize(720, 520)
 
         layout = QVBoxLayout(self)
         layout.addWidget(
-            QLabel("Lista completa de actividades creadas (puedes editar nombre/criterios, duplicar o eliminar):")
+            QLabel("Lista completa de actividades creadas (puedes copiar a siguiente SdA, editar, duplicar grupo o eliminar):")
         )
 
         self.scroll = QScrollArea()
@@ -1175,38 +1290,56 @@ class GestionActividadesDialog(QDialog):
                 crits = ", ".join(json.loads(act.criteriosCodigosJson))
             except Exception:
                 crits = "—"
+            siguiente_sda = _calcular_siguiente_sda(act.unidadSda)
             card = QFrame()
             card.setProperty("class", "card")
-            h = QHBoxLayout(card)
-            h.setContentsMargins(12, 10, 12, 10)
-            col = QVBoxLayout()
-            col.addWidget(QLabel(f"<b>{act.nombre}</b>"))
+            card_lay = QVBoxLayout(card)
+            card_lay.setContentsMargins(12, 10, 12, 10)
+            card_lay.setSpacing(6)
+
+            card_lay.addWidget(QLabel(f"<b>{act.nombre}</b>"))
             sda_lbl = act.unidadSda.replace("SA", "SdA ")
             sub = QLabel(f"{sda_lbl} • {act.area} ({act.grupo})")
             sub.setStyleSheet("color:#1565C0; font-size:12px;")
-            col.addWidget(sub)
+            card_lay.addWidget(sub)
             c_lbl = QLabel(f"Criterios: {crits or '—'}")
             c_lbl.setWordWrap(True)
             c_lbl.setStyleSheet("color:#64748B; font-size:11px;")
-            col.addWidget(c_lbl)
-            h.addLayout(col, 1)
+            card_lay.addWidget(c_lbl)
+
+            actions = QHBoxLayout()
+            actions.addStretch()
+
+            if siguiente_sda is not None:
+                sig_lbl = siguiente_sda.replace("SA", "SdA ")
+                btn_next_sda = QPushButton(f"⏭️ Copiar a {sig_lbl}")
+                btn_next_sda.setToolTip(f"Copiar estructura de la actividad a {sig_lbl}")
+            else:
+                btn_next_sda = QPushButton("⏭️ Siguiente SdA (Fin)")
+                btn_next_sda.setEnabled(False)
+                btn_next_sda.setToolTip("No hay siguiente SdA después de SdA 12")
+            btn_next_sda.setProperty("class", "outlinedBtn")
+            btn_next_sda.clicked.connect(lambda _=False, a=act: self._copiar_siguiente_sda(a))
+            actions.addWidget(btn_next_sda)
 
             btn_edit = QPushButton("✏️ Editar")
             btn_edit.setProperty("class", "outlinedBtn")
             btn_edit.setToolTip("Editar nombre y criterios asignados")
             btn_edit.clicked.connect(lambda _=False, a=act: self._editar(a))
-            h.addWidget(btn_edit)
+            actions.addWidget(btn_edit)
 
-            btn_dup = QPushButton("📋 Duplicar")
+            btn_dup = QPushButton("📋 Duplicar grupo")
             btn_dup.setProperty("class", "outlinedBtn")
             btn_dup.setToolTip("Duplicar nombre y criterios a otro curso o grupo")
             btn_dup.clicked.connect(lambda _=False, a=act: self._duplicar(a))
-            h.addWidget(btn_dup)
+            actions.addWidget(btn_dup)
 
             btn_del = QPushButton("Eliminar")
             btn_del.setProperty("class", "dangerBtn")
             btn_del.clicked.connect(lambda _=False, a_id=act.id, a_nom=act.nombre: self._eliminar(a_id, a_nom))
-            h.addWidget(btn_del)
+            actions.addWidget(btn_del)
+
+            card_lay.addLayout(actions)
             self.list_lay.addWidget(card)
 
     def _editar(self, act: ActividadEvaluacion):
@@ -1233,6 +1366,24 @@ class GestionActividadesDialog(QDialog):
                 self.on_edited(f"Nombre actualizado a '{nuevo_nombre}' (criterios conservados por tener notas)")
             else:
                 self.on_edited(f"Actividad '{nuevo_nombre}' actualizada")
+
+    def _copiar_siguiente_sda(self, act: ActividadEvaluacion):
+        siguiente_sda = _calcular_siguiente_sda(act.unidadSda)
+        if not siguiente_sda:
+            QMessageBox.information(self, "Aviso", "No hay siguiente SdA después de SdA 12.")
+            return
+        todas = self.db.get_todas_actividades_directo()
+        dlg = CopiarSiguienteSdaDialog(act, siguiente_sda, actividades_existentes=todas, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            nuevo_nombre = dlg.get_nombre()
+            try:
+                self.db.copiar_actividad_a_siguiente_sda(act, nuevo_nombre)
+            except ValueError as err:
+                QMessageBox.warning(self, "Aviso", str(err))
+                return
+            self._recargar()
+            sig_lbl = siguiente_sda.replace("SA", "SdA ")
+            self.on_copied_next_sda(f"Actividad '{nuevo_nombre}' copiada a {sig_lbl} ({act.grupo})")
 
     def _duplicar(self, act: ActividadEvaluacion):
         unidades = self.db.get_todas_unidades()

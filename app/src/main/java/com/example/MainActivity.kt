@@ -376,6 +376,9 @@ class MainActivity : ComponentActivity() {
                                 onEditarActividad = { act, nuevoNombre, nuevosCriterios ->
                                     viewModel.editarActividad(act, nuevoNombre, nuevosCriterios)
                                 },
+                                onCopiarSiguienteSda = { act, nuevoNombre ->
+                                    viewModel.copiarActividadASiguienteSda(act, nuevoNombre)
+                                },
                                 onDuplicarActividad = { act, destino ->
                                     viewModel.duplicarActividad(act, destino)
                                 },

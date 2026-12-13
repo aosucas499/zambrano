@@ -976,6 +976,45 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun copiarActividadASiguienteSda(origen: ActividadEvaluacion, nuevoNombre: String) {
+        val siguienteSda = com.example.util.ActividadEdicionHelper.calcularSiguienteSda(origen.unidadSda)
+        if (siguienteSda == null) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "La actividad ya está en la última SdA (SdA 12)"
+            )
+            return
+        }
+        val nombreLimpio = nuevoNombre.trim()
+        if (nombreLimpio.isBlank()) {
+            _uiState.value = _uiState.value.copy(snackbarMensaje = "Introduce un nombre para la actividad")
+            return
+        }
+        if (com.example.util.ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = todasLasActividades.value,
+                nombre = nombreLimpio,
+                grupo = origen.grupo,
+                unidadSda = siguienteSda
+            )
+        ) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Ya existe \"$nombreLimpio\" en ${origen.grupo} (${siguienteSda.replace("SA", "SdA ")})"
+            )
+            return
+        }
+        viewModelScope.launch {
+            try {
+                repository.copiarActividadASiguienteSda(origen, nombreLimpio)
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = "Actividad \"$nombreLimpio\" copiada a ${siguienteSda.replace("SA", "SdA ")} (${origen.grupo})"
+                )
+            } catch (e: IllegalArgumentException) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = e.message ?: "No se pudo copiar la actividad a la siguiente SdA"
+                )
+            }
+        }
+    }
+
     fun editarActividad(actividad: ActividadEvaluacion, nuevoNombre: String, nuevosCriterios: List<String>) {
         val nombreLimpio = nuevoNombre.trim()
         val criteriosLimpios = nuevosCriterios.map { it.trim() }.filter { it.isNotBlank() }.distinct()

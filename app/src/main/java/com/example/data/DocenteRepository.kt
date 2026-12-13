@@ -448,6 +448,38 @@ class DocenteRepository(
         crearActividad(copia, criteriosCodigos, alumnosDestino)
     }
 
+    suspend fun copiarActividadASiguienteSda(
+        origen: ActividadEvaluacion,
+        nuevoNombre: String = origen.nombre
+    ): Long = withContext(Dispatchers.IO) {
+        val siguienteSda = com.example.util.ActividadEdicionHelper.calcularSiguienteSda(origen.unidadSda)
+            ?: throw IllegalArgumentException("La actividad ya está en la última SdA (SdA 12).")
+        val nombreFinal = nuevoNombre.trim()
+        if (nombreFinal.isBlank()) {
+            throw IllegalArgumentException("El nombre de la actividad no puede estar vacío.")
+        }
+        val normGrupo = CsvParser.normalizarUnidad(origen.grupo)
+        val alumnosGrupo = alumnoDao.getAllDirecto().filter {
+            origen.grupo.isBlank() ||
+                it.unidad.equals(origen.grupo, ignoreCase = true) ||
+                it.unidadNormalizada.equals(origen.grupo, ignoreCase = true) ||
+                it.unidadNormalizada.equals(normGrupo, ignoreCase = true)
+        }
+        val criteriosCodigos = com.example.util.ActividadEdicionHelper.parsearCodigosCriteriosJson(
+            origen.criteriosCodigosJson
+        )
+        val copia = ActividadEvaluacion(
+            nombre = nombreFinal,
+            area = origen.area,
+            curso = origen.curso.ifBlank { CsvParser.extraerCursoNumero(origen.grupo) },
+            grupo = origen.grupo,
+            unidadSda = siguienteSda,
+            criteriosCodigosJson = com.example.util.ActividadEdicionHelper.serializarCodigosCriteriosJson(criteriosCodigos),
+            fechaCreacion = System.currentTimeMillis()
+        )
+        crearActividad(copia, criteriosCodigos, alumnosGrupo)
+    }
+
     suspend fun editarActividad(
         actividad: ActividadEvaluacion,
         nuevoNombre: String,

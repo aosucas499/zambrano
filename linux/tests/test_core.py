@@ -753,6 +753,75 @@ class CoreTests(unittest.TestCase):
         # Mantener su propio nombre editando criterios sí funciona
         self.assertFalse(self.db.editar_actividad(act2, "Lectura Oral", ["1.1.a", "1.2.a"]))
 
+    def test_copiar_actividad_a_siguiente_sda(self) -> None:
+        self.db.asegurar_criterios_precargados()
+        alumnos_5a = [
+            Alumno(
+                nombreCompleto="Gómez Ruiz, Elena",
+                primerApellido="Gómez",
+                segundoApellido="Ruiz",
+                nombre="Elena",
+                unidad="5ºA",
+                unidadNormalizada="5A",
+            )
+        ]
+        with self.db.conn:
+            self.db._insert_alumnos(alumnos_5a)
+
+        self.assertEqual(self.db.calcular_siguiente_sda("SA4"), "SA5")
+        self.assertEqual(self.db.calcular_siguiente_sda("SA11"), "SA12")
+        self.assertIsNone(self.db.calcular_siguiente_sda("SA12"))
+
+        codigos = ["5.1.a", "5.2.a"]
+        act_sa4 = ActividadEvaluacion(
+            nombre="Cuaderno Diario",
+            area="Inglés",
+            curso="5º",
+            grupo="5ºA",
+            unidadSda="SA4",
+            criteriosCodigosJson=json.dumps(codigos),
+        )
+        act_sa4.id = self.db.crear_actividad(act_sa4, codigos, alumnos_5a)
+        self.db.guardar_calificaciones_alumno("Gómez Ruiz, Elena", act_sa4, {"5.1.a": 9.0, "5.2.a": 8.5})
+
+        # Copiar idéntica de SA4 a SA5
+        copia_id = self.db.copiar_actividad_a_siguiente_sda(act_sa4)
+        acts_sa5 = self.db.get_actividades_sda("SA5", "5ºA", "Inglés")
+        self.assertEqual(len(acts_sa5), 1)
+        copia = acts_sa5[0]
+        self.assertEqual(copia.id, copia_id)
+        self.assertEqual(copia.nombre, "Cuaderno Diario")
+        self.assertEqual(copia.area, "Inglés")
+        self.assertEqual(copia.grupo, "5ºA")
+        self.assertEqual(copia.curso, "5º")
+        self.assertEqual(copia.unidadSda, "SA5")
+        self.assertEqual(json.loads(copia.criteriosCodigosJson), codigos)
+
+        # Sin notas numéricas copiadas
+        notas_sa5 = [n for n in self.db.get_todas_notas_directo() if n.actividadId == copia_id]
+        self.assertTrue(all(n.valor is None for n in notas_sa5))
+
+        # Repetir misma copia con el mismo nombre -> bloqueado por unicidad en SA5
+        with self.assertRaises(ValueError):
+            self.db.copiar_actividad_a_siguiente_sda(act_sa4)
+
+        # Permitir copiar cambiando el nombre en confirmación
+        copia_ren_id = self.db.copiar_actividad_a_siguiente_sda(act_sa4, "Cuaderno Diario (Repaso)")
+        self.assertGreater(copia_ren_id, 0)
+
+        # SA12 no tiene siguiente SdA
+        act_sa12 = ActividadEvaluacion(
+            nombre="Proyecto Final",
+            area="Inglés",
+            curso="5º",
+            grupo="5ºA",
+            unidadSda="SA12",
+            criteriosCodigosJson=json.dumps(codigos),
+        )
+        act_sa12.id = self.db.crear_actividad(act_sa12, codigos, alumnos_5a)
+        with self.assertRaises(ValueError):
+            self.db.copiar_actividad_a_siguiente_sda(act_sa12)
+
 
 if __name__ == "__main__":
     unittest.main()

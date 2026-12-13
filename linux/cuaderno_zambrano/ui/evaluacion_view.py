@@ -461,6 +461,7 @@ class EvaluacionView(QWidget):
             on_deleted=lambda msg: (self._render_contenido(), self.on_toast(msg)),
             on_duplicated=lambda msg: (self._render_contenido(), self.on_toast(msg)),
             on_edited=lambda msg: (self._render_contenido(), self.on_toast(msg)),
+            on_copied_next_sda=lambda msg: (self._render_contenido(), self.on_toast(msg)),
             parent=self,
         )
         dlg.exec()

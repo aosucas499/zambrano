@@ -764,6 +764,40 @@ class DatabaseManager:
         )
         return self.crear_actividad(copia, codigos, alumnos_dest)
 
+    @staticmethod
+    def calcular_siguiente_sda(unidad_sda_actual: str) -> Optional[str]:
+        m = re.search(r"(\d+)", (unidad_sda_actual or "").strip())
+        if not m:
+            return None
+        num = int(m.group(1))
+        if num < 1 or num >= 12:
+            return None
+        return f"SA{num + 1}"
+
+    def copiar_actividad_a_siguiente_sda(
+        self, origen: ActividadEvaluacion, nuevo_nombre: Optional[str] = None
+    ) -> int:
+        siguiente_sda = self.calcular_siguiente_sda(origen.unidadSda)
+        if not siguiente_sda:
+            raise ValueError("La actividad ya está en la última SdA (SdA 12).")
+        nombre_final = (nuevo_nombre if nuevo_nombre is not None else origen.nombre).strip()
+        if not nombre_final:
+            raise ValueError("El nombre de la actividad no puede estar vacío.")
+        try:
+            codigos = [str(c) for c in json.loads(origen.criteriosCodigosJson or "[]")]
+        except Exception:
+            codigos = []
+        alumnos_grupo = self.get_alumnos_evaluacion(origen.grupo)
+        copia = ActividadEvaluacion(
+            nombre=nombre_final,
+            area=origen.area,
+            curso=origen.curso or csv_parser.extraer_curso_numero(origen.grupo),
+            grupo=origen.grupo,
+            unidadSda=siguiente_sda,
+            criteriosCodigosJson=json.dumps(codigos, ensure_ascii=False),
+        )
+        return self.crear_actividad(copia, codigos, alumnos_grupo)
+
     def actividad_tiene_notas(self, actividad_id: int) -> bool:
         row = self.conn.execute(
             "SELECT COUNT(*) FROM notas_evaluacion WHERE actividadId = ? AND valor IS NOT NULL",
