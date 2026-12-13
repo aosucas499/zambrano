@@ -175,6 +175,7 @@ class DatabaseManager:
                 self.set_config("bd_inicializada", "true")
         self.asegurar_criterios_precargados()
         self.deduplicar_notas()
+        self._reparar_criterios_actividades()
 
     def asegurar_criterios_precargados(self) -> int:
         count = self.conn.execute("SELECT COUNT(*) FROM criterios_evaluacion").fetchone()[0]
@@ -634,9 +635,44 @@ class DatabaseManager:
         rows = self.conn.execute("SELECT * FROM notas_evaluacion ORDER BY id").fetchall()
         return [self._row_to_nota(r) for r in rows]
 
+    def _reparar_criterios_actividades(self) -> None:
+        rows = self.conn.execute(
+            "SELECT id, criteriosCodigosJson FROM actividades_evaluacion"
+        ).fetchall()
+        updates: list[tuple[str, int]] = []
+        for r in rows:
+            raw_json = (r["criteriosCodigosJson"] or "").strip()
+            try:
+                parsed = json.loads(raw_json) if raw_json else []
+            except Exception:
+                parsed = []
+            if not parsed:
+                cod_rows = self.conn.execute(
+                    """
+                    SELECT DISTINCT criterioCodigo FROM notas_evaluacion
+                    WHERE actividadId = ? AND TRIM(criterioCodigo) != ''
+                    ORDER BY id
+                    """,
+                    (int(r["id"]),),
+                ).fetchall()
+                cods = [cr["criterioCodigo"] for cr in cod_rows]
+                if cods:
+                    updates.append((json.dumps(cods, ensure_ascii=False), int(r["id"])))
+        if updates:
+            with self.conn:
+                self.conn.executemany(
+                    "UPDATE actividades_evaluacion SET criteriosCodigosJson = ? WHERE id = ?",
+                    updates,
+                )
+
     def crear_actividad(self, actividad: ActividadEvaluacion, criterios_codigos: list[str], alumnos: list[Alumno]) -> int:
         ts = actividad.fechaCreacion or int(time.time() * 1000)
-        json_codigos = actividad.criteriosCodigosJson or json.dumps(criterios_codigos, ensure_ascii=False)
+        if criterios_codigos:
+            json_codigos = json.dumps(criterios_codigos, ensure_ascii=False)
+        elif actividad.criteriosCodigosJson and actividad.criteriosCodigosJson.strip() not in ("", "[]"):
+            json_codigos = actividad.criteriosCodigosJson
+        else:
+            json_codigos = "[]"
         with self.conn:
             cur = self.conn.execute(
                 """

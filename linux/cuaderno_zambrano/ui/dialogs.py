@@ -585,7 +585,7 @@ class CalificarAlumnoDialog(QDialog):
         layout.addLayout(nav_row)
 
         sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
-        lbl_act = QLabel(f"{actividad.nombre} &nbsp;•&nbsp; {sda_lbl}")
+        lbl_act = QLabel(f"{actividad.nombre}  •  {sda_lbl}")
         lbl_act.setStyleSheet("color:#1565C0; font-weight:600;")
         lbl_act.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(lbl_act)

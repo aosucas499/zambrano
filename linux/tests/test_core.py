@@ -602,6 +602,33 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(por_clave[("Martín Ruiz, Hugo", "5.1.a")], 7.5)
         self.assertEqual(por_clave[("Martín Ruiz, Hugo", "5.2.a")], 7.5)
 
+    def test_crear_actividad_guarda_criterios_sin_json_explicito_y_repara_vacias(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        codigos = ["1.1.a", "2.1.a"]
+
+        # Crear pasando default criteriosCodigosJson='[]' como hace EvaluacionView
+        act = ActividadEvaluacion(
+            nombre="Comprensión Lectora",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+        )
+        act_id = self.db.crear_actividad(act, codigos, alumnos)
+        guardada = next(a for a in self.db.get_todas_actividades_directo() if a.id == act_id)
+        self.assertEqual(json.loads(guardada.criteriosCodigosJson), codigos)
+
+        # Simular actividad previamente afectada con '[]' en SQLite y notas inicializadas
+        with self.db.conn:
+            self.db.conn.execute(
+                "UPDATE actividades_evaluacion SET criteriosCodigosJson = '[]' WHERE id = ?",
+                (act_id,),
+            )
+        self.db.inicializar_si_vacio()
+        reparada = next(a for a in self.db.get_todas_actividades_directo() if a.id == act_id)
+        self.assertEqual(json.loads(reparada.criteriosCodigosJson), codigos)
+
 
 if __name__ == "__main__":
     unittest.main()

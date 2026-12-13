@@ -434,14 +434,15 @@ class EvaluacionView(QWidget):
             parent=self,
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
+            cods = dlg.get_criterios_seleccionados()
             nueva = ActividadEvaluacion(
                 nombre=dlg.get_nombre(),
                 area=self.area_seleccionada,
                 curso=curso_num,
                 grupo=self.grupo_seleccionado,
                 unidadSda=self.unidad_sda,
+                criteriosCodigosJson=json.dumps(cods, ensure_ascii=False),
             )
-            cods = dlg.get_criterios_seleccionados()
             alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
             self.db.crear_actividad(nueva, cods, alumnos)
             self._render_contenido()
