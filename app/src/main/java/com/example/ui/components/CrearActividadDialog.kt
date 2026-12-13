@@ -29,9 +29,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.CriterioEvaluacion
+import com.example.util.ActividadEdicionHelper
 
 @Composable
 fun CrearActividadDialog(
@@ -40,12 +43,21 @@ fun CrearActividadDialog(
     curso: String,
     grupo: String,
     criteriosDisponibles: List<CriterioEvaluacion>,
+    actividadesExistentes: List<ActividadEvaluacion> = emptyList(),
     onDismiss: () -> Unit,
     onCrear: (String, List<String>) -> Unit
 ) {
     var nombre by remember { mutableStateOf("") }
     var busqueda by remember { mutableStateOf("") }
     val seleccionados = remember { mutableStateListOf<String>() }
+    val nombreDuplicado = remember(nombre, actividadesExistentes, grupo, unidadSda) {
+        ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+            actividades = actividadesExistentes,
+            nombre = nombre,
+            grupo = grupo,
+            unidadSda = unidadSda
+        )
+    }
 
     val criteriosFiltrados = criteriosDisponibles.filter {
         busqueda.isBlank() ||
@@ -77,7 +89,17 @@ fun CrearActividadDialog(
                     label = { Text("Nombre de la actividad") },
                     placeholder = { Text("Ej: Control tema 1, Exposición...") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    isError = nombreDuplicado,
+                    supportingText = if (nombreDuplicado) {
+                        {
+                            Text(
+                                "Ya existe una actividad con ese nombre en $grupo (${unidadSda.replace("SA", "SdA ")})"
+                            )
+                        }
+                    } else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_nombre_nueva_actividad")
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -160,7 +182,8 @@ fun CrearActividadDialog(
         confirmButton = {
             Button(
                 onClick = { onCrear(nombre, seleccionados.toList()) },
-                enabled = nombre.isNotBlank() && seleccionados.isNotEmpty()
+                enabled = nombre.isNotBlank() && !nombreDuplicado && seleccionados.isNotEmpty(),
+                modifier = Modifier.testTag("btn_crear_actividad")
             ) {
                 Text("Crear en esta SA")
             }

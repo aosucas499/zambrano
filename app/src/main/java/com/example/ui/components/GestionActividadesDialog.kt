@@ -193,6 +193,7 @@ fun GestionActividadesDialog(
             actividad = act,
             criteriosDisponibles = criteriosParaEditar,
             criteriosBloqueadosPorNotas = tieneNotas,
+            actividadesExistentes = actividades,
             onDismiss = { actividadAEditar = null },
             onGuardar = { nuevoNombre, nuevosCriterios ->
                 onEditarActividad(act, nuevoNombre, nuevosCriterios)
@@ -215,8 +216,25 @@ fun GestionActividadesDialog(
             }
             paralelos + otros
         }
-        var destinoSeleccionado by remember(origen.id, candidatos) {
-            mutableStateOf(candidatos.firstOrNull() ?: "")
+        val sdaEtiqueta = origen.unidadSda.replace("SA", "SdA ")
+        val sinConflictoInicial = candidatos.firstOrNull { grupo ->
+            !ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = actividades,
+                nombre = origen.nombre,
+                grupo = grupo,
+                unidadSda = origen.unidadSda
+            )
+        } ?: ""
+        var destinoSeleccionado by remember(origen.id, candidatos, actividades) {
+            mutableStateOf(sinConflictoInicial)
+        }
+        val destinoEnConflicto = remember(destinoSeleccionado, origen.nombre, origen.unidadSda, actividades) {
+            destinoSeleccionado.isNotBlank() && ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = actividades,
+                nombre = origen.nombre,
+                grupo = destinoSeleccionado,
+                unidadSda = origen.unidadSda
+            )
         }
 
         AlertDialog(
@@ -252,20 +270,38 @@ fun GestionActividadesDialog(
                             items(candidatos) { grupo ->
                                 val esParalelo = CsvParser.extraerCursoNumero(grupo)
                                     .equals(cursoNumOrigen, ignoreCase = true)
+                                val yaExiste = ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                                    actividades = actividades,
+                                    nombre = origen.nombre,
+                                    grupo = grupo,
+                                    unidadSda = origen.unidadSda
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { destinoSeleccionado = grupo }
+                                        .let { mod ->
+                                            if (!yaExiste) mod.clickable { destinoSeleccionado = grupo } else mod
+                                        }
                                         .padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     RadioButton(
                                         selected = destinoSeleccionado == grupo,
-                                        onClick = { destinoSeleccionado = grupo }
+                                        enabled = !yaExiste,
+                                        onClick = { if (!yaExiste) destinoSeleccionado = grupo }
                                     )
+                                    val textoGrupo = when {
+                                        yaExiste -> "$grupo (ya existe en $sdaEtiqueta)"
+                                        esParalelo -> "$grupo (curso paralelo)"
+                                        else -> grupo
+                                    }
                                     Text(
-                                        text = if (esParalelo) "$grupo (curso paralelo)" else grupo,
-                                        style = MaterialTheme.typography.bodyMedium
+                                        text = textoGrupo,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (yaExiste)
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        else
+                                            MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -276,6 +312,10 @@ fun GestionActividadesDialog(
                             onValueChange = { destinoSeleccionado = it },
                             label = { Text("Grupo destino (ej. 1ºB, 5ºB)") },
                             singleLine = true,
+                            isError = destinoEnConflicto,
+                            supportingText = if (destinoEnConflicto) {
+                                { Text("Ya existe \"${origen.nombre}\" en $destinoSeleccionado ($sdaEtiqueta)") }
+                            } else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("input_grupo_destino_duplicar")
@@ -286,12 +326,12 @@ fun GestionActividadesDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (destinoSeleccionado.isNotBlank()) {
+                        if (destinoSeleccionado.isNotBlank() && !destinoEnConflicto) {
                             onDuplicarActividad(origen, destinoSeleccionado.trim())
                             actividadADuplicar = null
                         }
                     },
-                    enabled = destinoSeleccionado.isNotBlank(),
+                    enabled = destinoSeleccionado.isNotBlank() && !destinoEnConflicto,
                     modifier = Modifier.testTag("btn_confirmar_duplicar_actividad")
                 ) {
                     Text("Duplicar")
@@ -311,6 +351,7 @@ fun EditarActividadDialog(
     actividad: ActividadEvaluacion,
     criteriosDisponibles: List<CriterioEvaluacion>,
     criteriosBloqueadosPorNotas: Boolean,
+    actividadesExistentes: List<ActividadEvaluacion> = emptyList(),
     onDismiss: () -> Unit,
     onGuardar: (String, List<String>) -> Unit
 ) {
@@ -321,6 +362,15 @@ fun EditarActividadDialog(
     var busqueda by remember(actividad.id) { mutableStateOf("") }
     val seleccionados = remember(actividad.id) {
         mutableStateListOf<String>().apply { addAll(criteriosIniciales) }
+    }
+    val nombreDuplicado = remember(nombre, actividadesExistentes, actividad.id, actividad.grupo, actividad.unidadSda) {
+        ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+            actividades = actividadesExistentes,
+            nombre = nombre,
+            grupo = actividad.grupo,
+            unidadSda = actividad.unidadSda,
+            excluirActividadId = actividad.id
+        )
     }
 
     val criteriosFiltrados = remember(criteriosDisponibles, busqueda, criteriosBloqueadosPorNotas) {
@@ -354,6 +404,14 @@ fun EditarActividadDialog(
                     onValueChange = { nombre = it },
                     label = { Text("Nombre de la actividad") },
                     singleLine = true,
+                    isError = nombreDuplicado,
+                    supportingText = if (nombreDuplicado) {
+                        {
+                            Text(
+                                "Ya existe otra actividad con ese nombre en ${actividad.grupo} (${actividad.unidadSda.replace("SA", "SdA ")})"
+                            )
+                        }
+                    } else null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("input_editar_nombre_actividad")
@@ -477,7 +535,7 @@ fun EditarActividadDialog(
         confirmButton = {
             Button(
                 onClick = { onGuardar(nombre, seleccionados.toList()) },
-                enabled = nombre.isNotBlank() && (criteriosBloqueadosPorNotas || seleccionados.isNotEmpty()),
+                enabled = nombre.isNotBlank() && !nombreDuplicado && (criteriosBloqueadosPorNotas || seleccionados.isNotEmpty()),
                 modifier = Modifier.testTag("btn_guardar_editar_actividad")
             ) {
                 Text("Guardar cambios")

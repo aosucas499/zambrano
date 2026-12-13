@@ -432,6 +432,34 @@ class AlumnoDetalleDialog(QDialog):
         self.on_changed()
 
 
+def _normalizar_nombre_actividad(nombre: str) -> str:
+    return " ".join(nombre.strip().split()).lower()
+
+
+def _existe_nombre_actividad_en_grupo_y_sda(
+    actividades: list[ActividadEvaluacion],
+    nombre: str,
+    grupo: str,
+    unidad_sda: str,
+    excluir_id: int | None = None,
+) -> bool:
+    norm_nombre = _normalizar_nombre_actividad(nombre)
+    if not norm_nombre:
+        return False
+    norm_grupo = grupo.strip().lower()
+    norm_sda = unidad_sda.strip().lower()
+    for act in actividades:
+        if excluir_id is not None and act.id == excluir_id:
+            continue
+        if (
+            (act.grupo or "").strip().lower() == norm_grupo
+            and (act.unidadSda or "").strip().lower() == norm_sda
+            and _normalizar_nombre_actividad(act.nombre or "") == norm_nombre
+        ):
+            return True
+    return False
+
+
 class CrearActividadDialog(QDialog):
     def __init__(
         self,
@@ -440,10 +468,14 @@ class CrearActividadDialog(QDialog):
         curso: str,
         grupo: str,
         criterios: list[CriterioEvaluacion],
+        actividades_existentes: list[ActividadEvaluacion] | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
+        self.unidad_sda = unidad_sda
+        self.grupo = grupo
         self.criterios = criterios
+        self.actividades_existentes = list(actividades_existentes or [])
         self.setWindowTitle("Nueva Actividad de Evaluación")
         self.setMinimumSize(580, 540)
 
@@ -455,8 +487,15 @@ class CrearActividadDialog(QDialog):
 
         self.txt_nombre = QLineEdit()
         self.txt_nombre.setPlaceholderText("Ej: Control tema 1, Exposición oral, Cuaderno...")
+        self.txt_nombre.textChanged.connect(self._comprobar_nombre_duplicado)
         layout.addWidget(QLabel("Nombre de la actividad:"))
         layout.addWidget(self.txt_nombre)
+
+        self.lbl_error_nombre = QLabel()
+        self.lbl_error_nombre.setStyleSheet("color:#C62828; font-size:12px;")
+        self.lbl_error_nombre.setWordWrap(True)
+        self.lbl_error_nombre.setVisible(False)
+        layout.addWidget(self.lbl_error_nombre)
 
         self.txt_buscar = QLineEdit()
         self.txt_buscar.setPlaceholderText("Filtrar criterios por código o descripción...")
@@ -473,11 +512,13 @@ class CrearActividadDialog(QDialog):
         self._poblar_lista()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Crear Actividad")
+        self.btn_ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.btn_ok.setText("Crear Actividad")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         buttons.accepted.connect(self._validar)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self._comprobar_nombre_duplicado()
 
     def _poblar_lista(self):
         for c in self.criterios:
@@ -498,9 +539,34 @@ class CrearActividadDialog(QDialog):
         n = len(self.get_criterios_seleccionados())
         self.lbl_count.setText(f"Selecciona los criterios oficiales ({n} marcados):")
 
+    def _es_nombre_duplicado(self) -> bool:
+        return _existe_nombre_actividad_en_grupo_y_sda(
+            self.actividades_existentes,
+            self.txt_nombre.text(),
+            self.grupo,
+            self.unidad_sda,
+        )
+
+    def _comprobar_nombre_duplicado(self) -> None:
+        duplicado = self._es_nombre_duplicado()
+        if duplicado:
+            sda_lbl = self.unidad_sda.replace("SA", "SdA ")
+            self.lbl_error_nombre.setText(f"Ya existe una actividad con ese nombre en {self.grupo} ({sda_lbl}).")
+        self.lbl_error_nombre.setVisible(duplicado)
+        if hasattr(self, "btn_ok") and self.btn_ok is not None:
+            self.btn_ok.setEnabled(not duplicado)
+
     def _validar(self):
         if not self.txt_nombre.text().strip():
             QMessageBox.warning(self, "Faltan datos", "Introduce un nombre para la actividad.")
+            return
+        if self._es_nombre_duplicado():
+            sda_lbl = self.unidad_sda.replace("SA", "SdA ")
+            QMessageBox.warning(
+                self,
+                "Nombre duplicado",
+                f"Ya existe una actividad con ese nombre en {self.grupo} ({sda_lbl}).",
+            )
             return
         if not self.get_criterios_seleccionados():
             QMessageBox.warning(self, "Faltan datos", "Marca al menos un criterio de evaluación.")
@@ -742,11 +808,14 @@ class DuplicarActividadDestinoDialog(QDialog):
         self,
         actividad: ActividadEvaluacion,
         unidades_disponibles: list[str],
+        actividades_existentes: list[ActividadEvaluacion] | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
+        self.actividad = actividad
+        self.actividades_existentes = list(actividades_existentes or [])
         self.setWindowTitle("Duplicar actividad a otro grupo")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
 
         layout = QVBoxLayout(self)
         sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
@@ -770,12 +839,25 @@ class DuplicarActividadDestinoDialog(QDialog):
 
         self.cmb_destino = QComboBox()
         self.cmb_destino.setEditable(True)
-        for u in candidatos:
+        primer_libre_idx = -1
+        for i, u in enumerate(candidatos):
             paralelo = csv_parser.extraer_curso_numero(u) == curso_origen
-            etiqueta = f"{u} (curso paralelo)" if paralelo else u
+            conflicto = _existe_nombre_actividad_en_grupo_y_sda(
+                self.actividades_existentes, actividad.nombre, u, actividad.unidadSda
+            )
+            if conflicto:
+                etiqueta = f"{u} (ya existe en {sda_lbl})"
+            elif paralelo:
+                etiqueta = f"{u} (curso paralelo)"
+            else:
+                etiqueta = u
+            if not conflicto and primer_libre_idx < 0:
+                primer_libre_idx = i
             self.cmb_destino.addItem(etiqueta, u)
 
-        if not candidatos:
+        if candidatos and primer_libre_idx >= 0:
+            self.cmb_destino.setCurrentIndex(primer_libre_idx)
+        elif not candidatos:
             sugerencia = (
                 f"{actividad.grupo[:-1]}B"
                 if actividad.grupo.upper().endswith("A")
@@ -786,29 +868,76 @@ class DuplicarActividadDestinoDialog(QDialog):
         layout.addWidget(QLabel("<b>Grupo / curso de destino:</b>"))
         layout.addWidget(self.cmb_destino)
 
+        self.lbl_error_destino = QLabel()
+        self.lbl_error_destino.setStyleSheet("color:#C62828; font-size:12px;")
+        self.lbl_error_destino.setWordWrap(True)
+        self.lbl_error_destino.setVisible(False)
+        layout.addWidget(self.lbl_error_destino)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Duplicar aquí")
+        self.btn_ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.btn_ok.setText("Duplicar aquí")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         buttons.accepted.connect(self._validar)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+        self.cmb_destino.currentTextChanged.connect(self._comprobar_destino)
+        self._comprobar_destino()
+
+    def _conflicto_en_destino(self, destino: str) -> bool:
+        return bool(destino) and _existe_nombre_actividad_en_grupo_y_sda(
+            self.actividades_existentes,
+            self.actividad.nombre,
+            destino,
+            self.actividad.unidadSda,
+        )
+
+    def _comprobar_destino(self) -> None:
+        dest = self.get_grupo_destino()
+        conflicto = self._conflicto_en_destino(dest)
+        mismo_origen = bool(dest) and dest.strip().lower() == self.actividad.grupo.strip().lower()
+        sda_lbl = self.actividad.unidadSda.replace("SA", "SdA ")
+        if conflicto:
+            self.lbl_error_destino.setText(
+                f"Ya existe '{self.actividad.nombre}' en {dest} ({sda_lbl}). Elige otro grupo."
+            )
+        elif mismo_origen:
+            self.lbl_error_destino.setText("Elige un grupo distinto al de origen.")
+        self.lbl_error_destino.setVisible(conflicto or mismo_origen)
+        if hasattr(self, "btn_ok") and self.btn_ok is not None:
+            self.btn_ok.setEnabled(bool(dest) and not conflicto and not mismo_origen)
 
     def _validar(self) -> None:
         dest = self.get_grupo_destino()
         if not dest:
             QMessageBox.warning(self, "Aviso", "Introduce o selecciona un grupo de destino.")
             return
+        if self._conflicto_en_destino(dest):
+            sda_lbl = self.actividad.unidadSda.replace("SA", "SdA ")
+            QMessageBox.warning(
+                self,
+                "Nombre duplicado",
+                f"Ya existe una actividad llamada '{self.actividad.nombre}' en {dest} ({sda_lbl}).",
+            )
+            return
         self.accept()
 
     def get_grupo_destino(self) -> str:
         idx = self.cmb_destino.currentIndex()
         texto_edit = self.cmb_destino.currentText().strip()
+        sda_lbl = self.actividad.unidadSda.replace("SA", "SdA ")
         if idx >= 0:
             data = self.cmb_destino.itemData(idx)
             item_txt = self.cmb_destino.itemText(idx).strip()
             if data and texto_edit == item_txt:
                 return str(data).strip()
-        return texto_edit.replace(" (curso paralelo)", "").strip()
+        return (
+            texto_edit
+            .replace(" (curso paralelo)", "")
+            .replace(f" (ya existe en {sda_lbl})", "")
+            .strip()
+        )
 
 
 class EditarActividadDialog(QDialog):
@@ -817,12 +946,14 @@ class EditarActividadDialog(QDialog):
         actividad: ActividadEvaluacion,
         criterios: list[CriterioEvaluacion],
         criterios_bloqueados_por_notas: bool,
+        actividades_existentes: list[ActividadEvaluacion] | None = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.actividad = actividad
         self.criterios = list(criterios)
         self.criterios_bloqueados_por_notas = criterios_bloqueados_por_notas
+        self.actividades_existentes = list(actividades_existentes or [])
         self.setWindowTitle("Editar Actividad de Evaluación")
         self.setMinimumSize(580, 540)
 
@@ -844,7 +975,14 @@ class EditarActividadDialog(QDialog):
         layout.addWidget(QLabel("Nombre de la actividad:"))
         self.txt_nombre = QLineEdit(actividad.nombre)
         self.txt_nombre.setPlaceholderText("Nombre de la actividad")
+        self.txt_nombre.textChanged.connect(self._comprobar_nombre_duplicado)
         layout.addWidget(self.txt_nombre)
+
+        self.lbl_error_nombre = QLabel()
+        self.lbl_error_nombre.setStyleSheet("color:#C62828; font-size:12px;")
+        self.lbl_error_nombre.setWordWrap(True)
+        self.lbl_error_nombre.setVisible(False)
+        layout.addWidget(self.lbl_error_nombre)
 
         if self.criterios_bloqueados_por_notas:
             aviso = QFrame()
@@ -880,11 +1018,13 @@ class EditarActividadDialog(QDialog):
         self._actualizar_conteo()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Guardar cambios")
+        self.btn_ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.btn_ok.setText("Guardar cambios")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
         buttons.accepted.connect(self._validar)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self._comprobar_nombre_duplicado()
 
     def _poblar_lista(self) -> None:
         existentes = {c.codigo for c in self.criterios}
@@ -926,9 +1066,37 @@ class EditarActividadDialog(QDialog):
         n = len(self.get_criterios_seleccionados())
         self.lbl_count.setText(f"Criterios asignados ({n} marcados):")
 
+    def _es_nombre_duplicado(self) -> bool:
+        return _existe_nombre_actividad_en_grupo_y_sda(
+            self.actividades_existentes,
+            self.txt_nombre.text(),
+            self.actividad.grupo,
+            self.actividad.unidadSda,
+            excluir_id=self.actividad.id,
+        )
+
+    def _comprobar_nombre_duplicado(self) -> None:
+        duplicado = self._es_nombre_duplicado()
+        if duplicado:
+            sda_lbl = self.actividad.unidadSda.replace("SA", "SdA ")
+            self.lbl_error_nombre.setText(
+                f"Ya existe otra actividad con ese nombre en {self.actividad.grupo} ({sda_lbl})."
+            )
+        self.lbl_error_nombre.setVisible(duplicado)
+        if hasattr(self, "btn_ok") and self.btn_ok is not None:
+            self.btn_ok.setEnabled(not duplicado)
+
     def _validar(self) -> None:
         if not self.txt_nombre.text().strip():
             QMessageBox.warning(self, "Faltan datos", "Introduce un nombre para la actividad.")
+            return
+        if self._es_nombre_duplicado():
+            sda_lbl = self.actividad.unidadSda.replace("SA", "SdA ")
+            QMessageBox.warning(
+                self,
+                "Nombre duplicado",
+                f"Ya existe otra actividad con ese nombre en {self.actividad.grupo} ({sda_lbl}).",
+            )
             return
         if not self.criterios_bloqueados_por_notas and not self.get_criterios_seleccionados():
             QMessageBox.warning(self, "Faltan datos", "Marca al menos un criterio de evaluación.")
@@ -1044,16 +1212,22 @@ class GestionActividadesDialog(QDialog):
     def _editar(self, act: ActividadEvaluacion):
         criterios = self.db.get_criterios_filtrados(act.area, act.grupo)
         tiene_notas = self.db.actividad_tiene_notas(act.id)
+        todas = self.db.get_todas_actividades_directo()
         dlg = EditarActividadDialog(
             actividad=act,
             criterios=criterios,
             criterios_bloqueados_por_notas=tiene_notas,
+            actividades_existentes=todas,
             parent=self,
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
             nuevo_nombre = dlg.get_nombre()
             nuevos_criterios = dlg.get_criterios_seleccionados()
-            bloqueado = self.db.editar_actividad(act, nuevo_nombre, nuevos_criterios)
+            try:
+                bloqueado = self.db.editar_actividad(act, nuevo_nombre, nuevos_criterios)
+            except ValueError as err:
+                QMessageBox.warning(self, "Nombre duplicado", str(err))
+                return
             self._recargar()
             if bloqueado:
                 self.on_edited(f"Nombre actualizado a '{nuevo_nombre}' (criterios conservados por tener notas)")
@@ -1062,13 +1236,18 @@ class GestionActividadesDialog(QDialog):
 
     def _duplicar(self, act: ActividadEvaluacion):
         unidades = self.db.get_todas_unidades()
-        dlg = DuplicarActividadDestinoDialog(act, unidades, parent=self)
+        todas = self.db.get_todas_actividades_directo()
+        dlg = DuplicarActividadDestinoDialog(act, unidades, actividades_existentes=todas, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             destino = dlg.get_grupo_destino()
             if destino.lower() == act.grupo.lower():
                 QMessageBox.information(self, "Aviso", "Elige un grupo distinto al de origen.")
                 return
-            self.db.duplicar_actividad(act, destino)
+            try:
+                self.db.duplicar_actividad(act, destino)
+            except ValueError as err:
+                QMessageBox.warning(self, "Nombre duplicado", str(err))
+                return
             self._recargar()
             self.on_duplicated(f"Actividad '{act.nombre}' duplicada en {destino}")
 

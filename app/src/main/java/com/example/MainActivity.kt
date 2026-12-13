@@ -338,6 +338,7 @@ class MainActivity : ComponentActivity() {
                                 curso = CsvParser.extraerCursoNumero(uiState.evaluacionCursoSeleccionado),
                                 grupo = uiState.evaluacionCursoSeleccionado,
                                 criteriosDisponibles = criteriosEvaluacion,
+                                actividadesExistentes = todasLasActividades,
                                 onDismiss = { viewModel.cerrarDialogoNuevaActividad() },
                                 onCrear = { nombre, codigos ->
                                     viewModel.crearNuevaActividad(nombre, codigos)

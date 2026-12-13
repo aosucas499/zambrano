@@ -71,4 +71,53 @@ class ActividadEdicionHelperTest {
         assertFalse(codigos.contains("5.1.a"))
         assertFalse(codigos.contains("2.1.a"))
     }
+
+    @Test
+    fun unicidadPorGrupoYSdaIgnoraMayusculasEspaciosYPermiteOtroGrupoOOtraSda() {
+        val existentes = listOf(
+            actividadBase.copy(id = 1L, nombre = "Control Tema 1", grupo = "1ºA", unidadSda = "SA1"),
+            actividadBase.copy(id = 2L, nombre = "Lectura", grupo = "1ºA", unidadSda = "SA1")
+        )
+
+        // Mismo grupo y SdA con espacios/minúsculas -> conflicto
+        assertTrue(
+            ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = existentes,
+                nombre = "  control   tema  1 ",
+                grupo = "1ºA",
+                unidadSda = "SA1"
+            )
+        )
+
+        // Mismo nombre al editar la propia actividad (excluirActividadId = 1L) -> permitido
+        assertFalse(
+            ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = existentes,
+                nombre = "Control Tema 1",
+                grupo = "1ºA",
+                unidadSda = "SA1",
+                excluirActividadId = 1L
+            )
+        )
+
+        // Otro grupo paralelo en la misma SdA (1ºB, SA1) -> permitido
+        assertFalse(
+            ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = existentes,
+                nombre = "Control Tema 1",
+                grupo = "1ºB",
+                unidadSda = "SA1"
+            )
+        )
+
+        // Mismo grupo en distinta SdA (1ºA, SA2) -> permitido
+        assertFalse(
+            ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = existentes,
+                nombre = "Control Tema 1",
+                grupo = "1ºA",
+                unidadSda = "SA2"
+            )
+        )
+    }
 }

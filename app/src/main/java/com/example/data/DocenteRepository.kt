@@ -332,6 +332,18 @@ class DocenteRepository(
         evaluacionDao.getNotasPorSda(area, curso, grupo, unidadSda)
 
     suspend fun crearActividad(actividad: ActividadEvaluacion, criteriosCodigos: List<String>, alumnos: List<Alumno>): Long = withContext(Dispatchers.IO) {
+        val existentes = evaluacionDao.getAllActividadesDirecto()
+        if (com.example.util.ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = existentes,
+                nombre = actividad.nombre,
+                grupo = actividad.grupo,
+                unidadSda = actividad.unidadSda
+            )
+        ) {
+            throw IllegalArgumentException(
+                "Ya existe una actividad llamada \"${actividad.nombre.trim()}\" en ${actividad.grupo} (${actividad.unidadSda.replace("SA", "SdA ")})."
+            )
+        }
         val id = evaluacionDao.insertActividad(actividad)
         // Inicializar entradas de notas para todos los alumnos en blanco
         val notasIniciales = mutableListOf<NotaEvaluacion>()
@@ -441,6 +453,19 @@ class DocenteRepository(
         nuevoNombre: String,
         nuevosCriteriosCodigos: List<String>
     ): Boolean = withContext(Dispatchers.IO) {
+        val existentes = evaluacionDao.getAllActividadesDirecto()
+        if (com.example.util.ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = existentes,
+                nombre = nuevoNombre,
+                grupo = actividad.grupo,
+                unidadSda = actividad.unidadSda,
+                excluirActividadId = actividad.id
+            )
+        ) {
+            throw IllegalArgumentException(
+                "Ya existe otra actividad llamada \"${nuevoNombre.trim()}\" en ${actividad.grupo} (${actividad.unidadSda.replace("SA", "SdA ")})."
+            )
+        }
         val tieneNotas = evaluacionDao.countNotasConValorPorActividad(actividad.id) > 0
         val plan = com.example.util.ActividadEdicionHelper.calcularPlanEdicion(
             actividad = actividad,

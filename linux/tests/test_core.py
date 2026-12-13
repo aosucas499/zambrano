@@ -669,6 +669,90 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(tras_bloqueo.nombre, "Dictado Final")
         self.assertEqual(json.loads(tras_bloqueo.criteriosCodigosJson), [cod2, cod3])
 
+    def test_unicidad_nombre_actividad_por_grupo_y_sda(self) -> None:
+        self.db.asegurar_criterios_precargados()
+        alumnos_1a = [
+            Alumno(
+                nombreCompleto="López Vera, Ana",
+                primerApellido="López",
+                segundoApellido="Vera",
+                nombre="Ana",
+                unidad="1ºA",
+                unidadNormalizada="1A",
+            )
+        ]
+        alumnos_1b = [
+            Alumno(
+                nombreCompleto="Pérez Soler, Leo",
+                primerApellido="Pérez",
+                segundoApellido="Soler",
+                nombre="Leo",
+                unidad="1ºB",
+                unidadNormalizada="1B",
+            )
+        ]
+        with self.db.conn:
+            self.db._insert_alumnos(alumnos_1a + alumnos_1b)
+
+        act1 = ActividadEvaluacion(
+            nombre="Control Tema 1",
+            area="Lengua",
+            curso="1º",
+            grupo="1ºA",
+            unidadSda="SA1",
+            criteriosCodigosJson='["1.1.a"]',
+        )
+        act1.id = self.db.crear_actividad(act1, ["1.1.a"], alumnos_1a)
+
+        # Mismo grupo + misma SdA + distinto caso/espacios -> falla
+        with self.assertRaises(ValueError):
+            self.db.crear_actividad(
+                ActividadEvaluacion(
+                    nombre="  control   tema  1 ",
+                    area="Lengua",
+                    curso="1º",
+                    grupo="1ºA",
+                    unidadSda="SA1",
+                ),
+                ["1.1.a"],
+                alumnos_1a,
+            )
+
+        # Distinta SdA en el mismo grupo (1ºA en SA2) -> permitido
+        act_sa2 = ActividadEvaluacion(
+            nombre="Control Tema 1",
+            area="Lengua",
+            curso="1º",
+            grupo="1ºA",
+            unidadSda="SA2",
+            criteriosCodigosJson='["1.1.a"]',
+        )
+        act_sa2.id = self.db.crear_actividad(act_sa2, ["1.1.a"], alumnos_1a)
+        self.assertGreater(act_sa2.id, 0)
+
+        # Distinto grupo en la misma SdA (1ºB en SA1 al duplicar) -> permitido la primera vez
+        dup_1b_id = self.db.duplicar_actividad(act1, "1ºB")
+        self.assertGreater(dup_1b_id, 0)
+
+        # Volver a duplicar en 1ºB (donde ya existe en SA1) -> falla
+        with self.assertRaises(ValueError):
+            self.db.duplicar_actividad(act1, "1ºB")
+
+        # Segunda actividad en 1ºA SA1: editarla al nombre de act1 -> falla, editarla a otro nombre o mantener el suyo -> OK
+        act2 = ActividadEvaluacion(
+            nombre="Lectura Oral",
+            area="Lengua",
+            curso="1º",
+            grupo="1ºA",
+            unidadSda="SA1",
+            criteriosCodigosJson='["1.1.a"]',
+        )
+        act2.id = self.db.crear_actividad(act2, ["1.1.a"], alumnos_1a)
+        with self.assertRaises(ValueError):
+            self.db.editar_actividad(act2, "control tema 1", ["1.1.a"])
+        # Mantener su propio nombre editando criterios sí funciona
+        self.assertFalse(self.db.editar_actividad(act2, "Lectura Oral", ["1.1.a", "1.2.a"]))
+
 
 if __name__ == "__main__":
     unittest.main()

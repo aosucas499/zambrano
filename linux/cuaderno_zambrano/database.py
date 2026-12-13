@@ -665,7 +665,44 @@ class DatabaseManager:
                     updates,
                 )
 
+    @staticmethod
+    def normalizar_nombre_actividad(nombre: str) -> str:
+        return " ".join(nombre.strip().split()).lower()
+
+    def existe_nombre_actividad_en_grupo_y_sda(
+        self,
+        nombre: str,
+        grupo: str,
+        unidad_sda: str,
+        excluir_id: int | None = None,
+    ) -> bool:
+        norm_nombre = self.normalizar_nombre_actividad(nombre)
+        if not norm_nombre:
+            return False
+        norm_grupo = grupo.strip().lower()
+        norm_sda = unidad_sda.strip().lower()
+        rows = self.conn.execute(
+            "SELECT id, nombre, grupo, unidadSda FROM actividades_evaluacion"
+        ).fetchall()
+        for r in rows:
+            if excluir_id is not None and int(r["id"]) == excluir_id:
+                continue
+            if (
+                (r["grupo"] or "").strip().lower() == norm_grupo
+                and (r["unidadSda"] or "").strip().lower() == norm_sda
+                and self.normalizar_nombre_actividad(r["nombre"] or "") == norm_nombre
+            ):
+                return True
+        return False
+
     def crear_actividad(self, actividad: ActividadEvaluacion, criterios_codigos: list[str], alumnos: list[Alumno]) -> int:
+        nombre_limpio = actividad.nombre.strip()
+        if not nombre_limpio:
+            raise ValueError("El nombre de la actividad no puede estar vacío.")
+        if self.existe_nombre_actividad_en_grupo_y_sda(nombre_limpio, actividad.grupo, actividad.unidadSda):
+            sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
+            raise ValueError(f"Ya existe una actividad llamada '{nombre_limpio}' en {actividad.grupo} ({sda_lbl}).")
+
         ts = actividad.fechaCreacion or int(time.time() * 1000)
         if criterios_codigos:
             json_codigos = json.dumps(criterios_codigos, ensure_ascii=False)
@@ -679,7 +716,7 @@ class DatabaseManager:
                 INSERT INTO actividades_evaluacion (nombre, area, curso, grupo, unidadSda, criteriosCodigosJson, fechaCreacion)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (actividad.nombre.strip(), actividad.area, actividad.curso, actividad.grupo, actividad.unidadSda, json_codigos, ts),
+                (nombre_limpio, actividad.area, actividad.curso, actividad.grupo, actividad.unidadSda, json_codigos, ts),
             )
             act_id = int(cur.lastrowid)
             notas_iniciales = []
@@ -702,6 +739,9 @@ class DatabaseManager:
         destino = grupo_destino.strip()
         if not destino:
             raise ValueError("El grupo de destino no puede estar vacío.")
+        if self.existe_nombre_actividad_en_grupo_y_sda(origen.nombre, destino, origen.unidadSda):
+            sda_lbl = origen.unidadSda.replace("SA", "SdA ")
+            raise ValueError(f"Ya existe una actividad llamada '{origen.nombre.strip()}' en {destino} ({sda_lbl}).")
         curso_dest = csv_parser.extraer_curso_numero(destino)
         try:
             codigos = [str(c) for c in json.loads(origen.criteriosCodigosJson or "[]")]
@@ -750,6 +790,11 @@ class DatabaseManager:
         nombre = nuevo_nombre.strip()
         if not nombre:
             raise ValueError("El nombre de la actividad no puede estar vacío.")
+        if self.existe_nombre_actividad_en_grupo_y_sda(
+            nombre, actividad.grupo, actividad.unidadSda, excluir_id=actividad.id
+        ):
+            sda_lbl = actividad.unidadSda.replace("SA", "SdA ")
+            raise ValueError(f"Ya existe otra actividad llamada '{nombre}' en {actividad.grupo} ({sda_lbl}).")
 
         tiene_notas = self.actividad_tiene_notas(actividad.id)
         if tiene_notas:

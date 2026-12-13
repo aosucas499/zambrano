@@ -13,6 +13,28 @@ data class PlanEdicionActividad(
 
 object ActividadEdicionHelper {
 
+    fun normalizarNombreActividad(nombre: String): String =
+        nombre.trim().replace(Regex("""\s+"""), " ").lowercase()
+
+    fun existeNombreActividadEnGrupoYSda(
+        actividades: List<ActividadEvaluacion>,
+        nombre: String,
+        grupo: String,
+        unidadSda: String,
+        excluirActividadId: Long? = null
+    ): Boolean {
+        val normNombre = normalizarNombreActividad(nombre)
+        if (normNombre.isBlank()) return false
+        val normGrupo = grupo.trim().lowercase()
+        val normSda = unidadSda.trim().lowercase()
+        return actividades.any { act ->
+            (excluirActividadId == null || act.id != excluirActividadId) &&
+                act.grupo.trim().lowercase() == normGrupo &&
+                act.unidadSda.trim().lowercase() == normSda &&
+                normalizarNombreActividad(act.nombre) == normNombre
+        }
+    }
+
     fun parsearCodigosCriteriosJson(jsonRaw: String): List<String> {
         val json = jsonRaw.trim()
         if (!json.startsWith("[") || !json.endsWith("]")) return emptyList()

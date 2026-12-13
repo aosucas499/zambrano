@@ -894,15 +894,28 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun crearNuevaActividad(nombre: String, criteriosSeleccionados: List<String>) {
-        if (nombre.isBlank() || criteriosSeleccionados.isEmpty()) {
+        val nombreLimpio = nombre.trim()
+        if (nombreLimpio.isBlank() || criteriosSeleccionados.isEmpty()) {
             _uiState.value = _uiState.value.copy(snackbarMensaje = "Introduce un nombre y al menos un criterio")
             return
         }
         val state = _uiState.value
+        if (com.example.util.ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = todasLasActividades.value,
+                nombre = nombreLimpio,
+                grupo = state.evaluacionCursoSeleccionado,
+                unidadSda = state.evaluacionUnidadSda
+            )
+        ) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Ya existe una actividad llamada \"$nombreLimpio\" en ${state.evaluacionCursoSeleccionado} (${state.evaluacionUnidadSda.replace("SA", "SdA ")})"
+            )
+            return
+        }
         val jsonArray = org.json.JSONArray()
         criteriosSeleccionados.forEach { jsonArray.put(it) }
         val nuevaAct = ActividadEvaluacion(
-            nombre = nombre.trim(),
+            nombre = nombreLimpio,
             area = state.evaluacionAreaSeleccionada,
             curso = CsvParser.extraerCursoNumero(state.evaluacionCursoSeleccionado),
             grupo = state.evaluacionCursoSeleccionado,
@@ -910,11 +923,17 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
             criteriosCodigosJson = jsonArray.toString()
         )
         viewModelScope.launch {
-            repository.crearActividad(nuevaAct, criteriosSeleccionados, alumnosEvaluacion.value)
-            _uiState.value = _uiState.value.copy(
-                mostrarDialogoNuevaActividad = false,
-                snackbarMensaje = "Actividad \"$nombre\" creada en ${state.evaluacionUnidadSda}"
-            )
+            try {
+                repository.crearActividad(nuevaAct, criteriosSeleccionados, alumnosEvaluacion.value)
+                _uiState.value = _uiState.value.copy(
+                    mostrarDialogoNuevaActividad = false,
+                    snackbarMensaje = "Actividad \"$nombreLimpio\" creada en ${state.evaluacionUnidadSda}"
+                )
+            } catch (e: IllegalArgumentException) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = e.message ?: "Ya existe una actividad con ese nombre en este grupo y SdA"
+                )
+            }
         }
     }
 
@@ -924,18 +943,36 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
             _uiState.value = _uiState.value.copy(snackbarMensaje = "Selecciona un curso/grupo destino")
             return
         }
-        viewModelScope.launch {
-            repository.duplicarActividad(origen, destino)
-            val asignaciones = _uiState.value.asignacionesUnidadesAreas.toMutableMap()
-            val areasDestino = asignaciones[destino]
-            if (areasDestino != null && areasDestino.none { it.equals(origen.area, ignoreCase = true) }) {
-                asignaciones[destino] = areasDestino + origen.area
-                repository.guardarAsignacionesUnidadesAreas(asignaciones)
-                _uiState.value = _uiState.value.copy(asignacionesUnidadesAreas = asignaciones)
-            }
-            _uiState.value = _uiState.value.copy(
-                snackbarMensaje = "Actividad \"${origen.nombre}\" duplicada en $destino (solo nombre y criterios)"
+        if (com.example.util.ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = todasLasActividades.value,
+                nombre = origen.nombre,
+                grupo = destino,
+                unidadSda = origen.unidadSda
             )
+        ) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Ya existe \"${origen.nombre}\" en $destino (${origen.unidadSda.replace("SA", "SdA ")})"
+            )
+            return
+        }
+        viewModelScope.launch {
+            try {
+                repository.duplicarActividad(origen, destino)
+                val asignaciones = _uiState.value.asignacionesUnidadesAreas.toMutableMap()
+                val areasDestino = asignaciones[destino]
+                if (areasDestino != null && areasDestino.none { it.equals(origen.area, ignoreCase = true) }) {
+                    asignaciones[destino] = areasDestino + origen.area
+                    repository.guardarAsignacionesUnidadesAreas(asignaciones)
+                    _uiState.value = _uiState.value.copy(asignacionesUnidadesAreas = asignaciones)
+                }
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = "Actividad \"${origen.nombre}\" duplicada en $destino (solo nombre y criterios)"
+                )
+            } catch (e: IllegalArgumentException) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = e.message ?: "Ya existe una actividad con ese nombre en ese grupo y SdA"
+                )
+            }
         }
     }
 
@@ -946,14 +983,33 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
             _uiState.value = _uiState.value.copy(snackbarMensaje = "Introduce un nombre y al menos un criterio")
             return
         }
+        if (com.example.util.ActividadEdicionHelper.existeNombreActividadEnGrupoYSda(
+                actividades = todasLasActividades.value,
+                nombre = nombreLimpio,
+                grupo = actividad.grupo,
+                unidadSda = actividad.unidadSda,
+                excluirActividadId = actividad.id
+            )
+        ) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Ya existe otra actividad llamada \"$nombreLimpio\" en ${actividad.grupo} (${actividad.unidadSda.replace("SA", "SdA ")})"
+            )
+            return
+        }
         viewModelScope.launch {
-            val bloqueados = repository.editarActividad(actividad, nombreLimpio, criteriosLimpios)
-            val mensaje = if (bloqueados) {
-                "Nombre actualizado a \"$nombreLimpio\" (criterios conservados por tener notas)"
-            } else {
-                "Actividad \"$nombreLimpio\" actualizada"
+            try {
+                val bloqueados = repository.editarActividad(actividad, nombreLimpio, criteriosLimpios)
+                val mensaje = if (bloqueados) {
+                    "Nombre actualizado a \"$nombreLimpio\" (criterios conservados por tener notas)"
+                } else {
+                    "Actividad \"$nombreLimpio\" actualizada"
+                }
+                _uiState.value = _uiState.value.copy(snackbarMensaje = mensaje)
+            } catch (e: IllegalArgumentException) {
+                _uiState.value = _uiState.value.copy(
+                    snackbarMensaje = e.message ?: "Ya existe otra actividad con ese nombre en este grupo y SdA"
+                )
             }
-            _uiState.value = _uiState.value.copy(snackbarMensaje = mensaje)
         }
     }
 

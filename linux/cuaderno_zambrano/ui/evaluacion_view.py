@@ -425,12 +425,14 @@ class EvaluacionView(QWidget):
     def _abrir_nueva_actividad(self):
         criterios = self.db.get_criterios_filtrados(self.area_seleccionada, self.grupo_seleccionado)
         curso_num = csv_parser.extraer_curso_numero(self.grupo_seleccionado)
+        existentes = self.db.get_todas_actividades_directo()
         dlg = CrearActividadDialog(
             unidad_sda=self.unidad_sda,
             area=self.area_seleccionada,
             curso=curso_num,
             grupo=self.grupo_seleccionado,
             criterios=criterios,
+            actividades_existentes=existentes,
             parent=self,
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -444,7 +446,11 @@ class EvaluacionView(QWidget):
                 criteriosCodigosJson=json.dumps(cods, ensure_ascii=False),
             )
             alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
-            self.db.crear_actividad(nueva, cods, alumnos)
+            try:
+                self.db.crear_actividad(nueva, cods, alumnos)
+            except ValueError as err:
+                QMessageBox.warning(self, "Nombre duplicado", str(err))
+                return
             self._render_contenido()
             sda_lbl = self.unidad_sda.replace("SA", "SdA ")
             self.on_toast(f"Actividad '{nueva.nombre}' creada en {sda_lbl}")
