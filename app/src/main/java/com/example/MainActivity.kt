@@ -92,8 +92,10 @@ class MainActivity : ComponentActivity() {
                 val cursosEvaluacion by viewModel.cursosEvaluacionDisponibles.collectAsStateWithLifecycle()
                 val areasEvaluacion by viewModel.areasEvaluacionDisponibles.collectAsStateWithLifecycle()
                 val criteriosEvaluacion by viewModel.criteriosEvaluacionFiltrados.collectAsStateWithLifecycle()
+                val todosLosCriterios by viewModel.todosLosCriterios.collectAsStateWithLifecycle()
                 val actividadesEvaluacion by viewModel.actividadesSdaActual.collectAsStateWithLifecycle()
                 val todasLasActividades by viewModel.todasLasActividades.collectAsStateWithLifecycle()
+                val actividadesConNotasIds by viewModel.actividadesConNotasIds.collectAsStateWithLifecycle()
                 val notasEvaluacion by viewModel.notasClaseActual.collectAsStateWithLifecycle()
                 val alumnosEvaluacion by viewModel.alumnosEvaluacion.collectAsStateWithLifecycle()
 
@@ -368,6 +370,11 @@ class MainActivity : ComponentActivity() {
                             GestionActividadesDialog(
                                 actividades = todasLasActividades,
                                 cursosDisponibles = cursosEvaluacion,
+                                criteriosCatalogo = todosLosCriterios,
+                                actividadesConNotasIds = actividadesConNotasIds,
+                                onEditarActividad = { act, nuevoNombre, nuevosCriterios ->
+                                    viewModel.editarActividad(act, nuevoNombre, nuevosCriterios)
+                                },
                                 onDuplicarActividad = { act, destino ->
                                     viewModel.duplicarActividad(act, destino)
                                 },

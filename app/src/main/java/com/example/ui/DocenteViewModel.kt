@@ -204,6 +204,15 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
     val todasLasActividades: StateFlow<List<ActividadEvaluacion>> = repository.todasLasActividades
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val actividadesConNotasIds: StateFlow<Set<Long>> = repository.todasLasNotasEvaluacion
+        .map { notas ->
+            notas.asSequence()
+                .filter { it.valor != null }
+                .map { it.actividadId }
+                .toSet()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     // Grupos/Cursos disponibles extraídos EXCLUSIVAMENTE del alumnado importado (unidad de RegAlum/RegMisAlu), nunca del horario
     val cursosEvaluacionDisponibles: StateFlow<List<String>> = combine(
         repository.todasLasUnidades,
@@ -927,6 +936,24 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
             _uiState.value = _uiState.value.copy(
                 snackbarMensaje = "Actividad \"${origen.nombre}\" duplicada en $destino (solo nombre y criterios)"
             )
+        }
+    }
+
+    fun editarActividad(actividad: ActividadEvaluacion, nuevoNombre: String, nuevosCriterios: List<String>) {
+        val nombreLimpio = nuevoNombre.trim()
+        val criteriosLimpios = nuevosCriterios.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (nombreLimpio.isBlank() || criteriosLimpios.isEmpty()) {
+            _uiState.value = _uiState.value.copy(snackbarMensaje = "Introduce un nombre y al menos un criterio")
+            return
+        }
+        viewModelScope.launch {
+            val bloqueados = repository.editarActividad(actividad, nombreLimpio, criteriosLimpios)
+            val mensaje = if (bloqueados) {
+                "Nombre actualizado a \"$nombreLimpio\" (criterios conservados por tener notas)"
+            } else {
+                "Actividad \"$nombreLimpio\" actualizada"
+            }
+            _uiState.value = _uiState.value.copy(snackbarMensaje = mensaje)
         }
     }
 

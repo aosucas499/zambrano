@@ -436,6 +436,62 @@ class DocenteRepository(
         crearActividad(copia, criteriosCodigos, alumnosDestino)
     }
 
+    suspend fun editarActividad(
+        actividad: ActividadEvaluacion,
+        nuevoNombre: String,
+        nuevosCriteriosCodigos: List<String>
+    ): Boolean = withContext(Dispatchers.IO) {
+        val tieneNotas = evaluacionDao.countNotasConValorPorActividad(actividad.id) > 0
+        val plan = com.example.util.ActividadEdicionHelper.calcularPlanEdicion(
+            actividad = actividad,
+            nuevoNombre = nuevoNombre,
+            nuevosCriterios = nuevosCriteriosCodigos,
+            tieneNotasNumericas = tieneNotas
+        )
+        evaluacionDao.updateActividad(plan.actividadActualizada)
+
+        if (!plan.criteriosBloqueadosPorNotas) {
+            plan.criteriosEliminados.forEach { codEliminado ->
+                evaluacionDao.deleteNotasVaciasDeCriterio(actividad.id, codEliminado)
+            }
+            val notasExistentes = evaluacionDao.getNotasPorActividadDirecto(actividad.id)
+            val normGrupo = CsvParser.normalizarUnidad(actividad.grupo)
+            val alumnosGrupo = alumnoDao.getAllDirecto().filter {
+                actividad.grupo.isBlank() ||
+                    it.unidad.equals(actividad.grupo, ignoreCase = true) ||
+                    it.unidadNormalizada.equals(actividad.grupo, ignoreCase = true) ||
+                    it.unidadNormalizada.equals(normGrupo, ignoreCase = true)
+            }
+            val nuevasVacias = mutableListOf<NotaEvaluacion>()
+            alumnosGrupo.forEach { al ->
+                plan.criteriosFinales.forEach { cod ->
+                    val yaExiste = notasExistentes.any { n ->
+                        n.alumnoNombre.equals(al.nombreCompleto, ignoreCase = true) &&
+                            n.criterioCodigo == cod
+                    }
+                    if (!yaExiste) {
+                        nuevasVacias.add(
+                            NotaEvaluacion(
+                                alumnoNombre = al.nombreCompleto,
+                                actividadId = actividad.id,
+                                area = actividad.area,
+                                curso = actividad.curso,
+                                grupo = actividad.grupo,
+                                unidadSda = actividad.unidadSda,
+                                criterioCodigo = cod,
+                                valor = null
+                            )
+                        )
+                    }
+                }
+            }
+            if (nuevasVacias.isNotEmpty()) {
+                evaluacionDao.insertOrUpdateNotas(nuevasVacias)
+            }
+        }
+        plan.criteriosBloqueadosPorNotas
+    }
+
     suspend fun eliminarActividad(actividadId: Long) = withContext(Dispatchers.IO) {
         evaluacionDao.deleteNotasPorActividad(actividadId)
         evaluacionDao.deleteActividad(actividadId)

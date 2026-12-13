@@ -724,6 +724,96 @@ class DatabaseManager:
         )
         return self.crear_actividad(copia, codigos, alumnos_dest)
 
+    def actividad_tiene_notas(self, actividad_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM notas_evaluacion WHERE actividadId = ? AND valor IS NOT NULL",
+            (actividad_id,),
+        ).fetchone()
+        return bool(row and int(row[0]) > 0)
+
+    def get_actividades_con_notas_ids(self) -> set[int]:
+        rows = self.conn.execute(
+            "SELECT DISTINCT actividadId FROM notas_evaluacion WHERE valor IS NOT NULL"
+        ).fetchall()
+        return {int(r["actividadId"]) for r in rows}
+
+    def editar_actividad(
+        self,
+        actividad: ActividadEvaluacion,
+        nuevo_nombre: str,
+        nuevos_criterios: list[str],
+    ) -> bool:
+        """Edita nombre y, si no hay notas numéricas, también criterios asignados.
+
+        Devuelve True si los criterios quedaron bloqueados por existir notas guardadas.
+        """
+        nombre = nuevo_nombre.strip()
+        if not nombre:
+            raise ValueError("El nombre de la actividad no puede estar vacío.")
+
+        tiene_notas = self.actividad_tiene_notas(actividad.id)
+        if tiene_notas:
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE actividades_evaluacion SET nombre = ? WHERE id = ?",
+                    (nombre, actividad.id),
+                )
+            return True
+
+        criterios_limpios = list(dict.fromkeys(c.strip() for c in nuevos_criterios if c and c.strip()))
+        if not criterios_limpios:
+            raise ValueError("Marca al menos un criterio de evaluación.")
+
+        try:
+            actuales = [str(c) for c in json.loads(actividad.criteriosCodigosJson or "[]")]
+        except Exception:
+            actuales = []
+
+        json_codigos = json.dumps(criterios_limpios, ensure_ascii=False)
+        descartados = [c for c in actuales if c not in set(criterios_limpios)]
+        alumnos_grupo = self.get_alumnos_evaluacion(actividad.grupo)
+
+        with self.conn:
+            self.conn.execute(
+                "UPDATE actividades_evaluacion SET nombre = ?, criteriosCodigosJson = ? WHERE id = ?",
+                (nombre, json_codigos, actividad.id),
+            )
+            for cod_elim in descartados:
+                self.conn.execute(
+                    "DELETE FROM notas_evaluacion WHERE actividadId = ? AND criterioCodigo = ? AND valor IS NULL",
+                    (actividad.id, cod_elim),
+                )
+            existentes_rows = self.conn.execute(
+                "SELECT LOWER(alumnoNombre) AS al_low, criterioCodigo FROM notas_evaluacion WHERE actividadId = ?",
+                (actividad.id,),
+            ).fetchall()
+            existentes = {(r["al_low"], r["criterioCodigo"]) for r in existentes_rows}
+            nuevas_vacias = []
+            for al in alumnos_grupo:
+                for cod in criterios_limpios:
+                    if (al.nombreCompleto.lower(), cod) not in existentes:
+                        nuevas_vacias.append(
+                            (
+                                al.nombreCompleto,
+                                actividad.id,
+                                actividad.area,
+                                actividad.curso,
+                                actividad.grupo,
+                                actividad.unidadSda,
+                                cod,
+                                None,
+                            )
+                        )
+            if nuevas_vacias:
+                self.conn.executemany(
+                    """
+                    INSERT INTO notas_evaluacion (alumnoNombre, actividadId, area, curso, grupo, unidadSda, criterioCodigo, valor)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    nuevas_vacias,
+                )
+        return False
+
     def eliminar_actividad(self, actividad_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM notas_evaluacion WHERE actividadId = ?", (actividad_id,))

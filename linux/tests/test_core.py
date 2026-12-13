@@ -629,6 +629,46 @@ class CoreTests(unittest.TestCase):
         reparada = next(a for a in self.db.get_todas_actividades_directo() if a.id == act_id)
         self.assertEqual(json.loads(reparada.criteriosCodigosJson), codigos)
 
+    def test_editar_actividad_sin_notas_y_bloqueo_con_notas(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1, cod2, cod3 = criterios[0].codigo, criterios[1].codigo, criterios[2].codigo
+
+        act = ActividadEvaluacion(
+            nombre="Dictado Inicial",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1, cod2]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1, cod2], alumnos)
+        self.assertFalse(self.db.actividad_tiene_notas(act.id))
+
+        # Sin notas numéricas: permite cambiar nombre y criterios
+        bloqueado = self.db.editar_actividad(act, "Dictado Evaluable", [cod2, cod3])
+        self.assertFalse(bloqueado)
+        editada = next(a for a in self.db.get_todas_actividades_directo() if a.id == act.id)
+        self.assertEqual(editada.nombre, "Dictado Evaluable")
+        self.assertEqual(json.loads(editada.criteriosCodigosJson), [cod2, cod3])
+
+        # Verificar sincronización de filas vacías (se quita cod1 vacío y se añade cod3 vacío)
+        codigos_filas = {
+            n.criterioCodigo for n in self.db.get_todas_notas_directo() if n.actividadId == act.id
+        }
+        self.assertEqual(codigos_filas, {cod2, cod3})
+
+        # Poner una nota numérica -> bloquea el cambio de criterios, pero deja renombrar
+        self.db.guardar_calificaciones_alumno(alumnos[0].nombreCompleto, editada, {cod2: 8.0})
+        self.assertTrue(self.db.actividad_tiene_notas(act.id))
+
+        bloqueado_2 = self.db.editar_actividad(editada, "Dictado Final", [cod1])
+        self.assertTrue(bloqueado_2)
+        tras_bloqueo = next(a for a in self.db.get_todas_actividades_directo() if a.id == act.id)
+        self.assertEqual(tras_bloqueo.nombre, "Dictado Final")
+        self.assertEqual(json.loads(tras_bloqueo.criteriosCodigosJson), [cod2, cod3])
+
 
 if __name__ == "__main__":
     unittest.main()

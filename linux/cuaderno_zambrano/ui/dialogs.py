@@ -811,24 +811,164 @@ class DuplicarActividadDestinoDialog(QDialog):
         return texto_edit.replace(" (curso paralelo)", "").strip()
 
 
+class EditarActividadDialog(QDialog):
+    def __init__(
+        self,
+        actividad: ActividadEvaluacion,
+        criterios: list[CriterioEvaluacion],
+        criterios_bloqueados_por_notas: bool,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.actividad = actividad
+        self.criterios = list(criterios)
+        self.criterios_bloqueados_por_notas = criterios_bloqueados_por_notas
+        self.setWindowTitle("Editar Actividad de Evaluación")
+        self.setMinimumSize(580, 540)
+
+        try:
+            self.criterios_iniciales = [
+                str(c).strip()
+                for c in json.loads(actividad.criteriosCodigosJson or "[]")
+                if str(c).strip()
+            ]
+        except Exception:
+            self.criterios_iniciales = []
+
+        layout = QVBoxLayout(self)
+        sda_label = actividad.unidadSda.replace("SA", "SdA ")
+        lbl_sub = QLabel(f"<b>{sda_label}</b> &nbsp;•&nbsp; {actividad.area} &nbsp;•&nbsp; {actividad.grupo}")
+        lbl_sub.setStyleSheet("color:#1565C0;")
+        layout.addWidget(lbl_sub)
+
+        layout.addWidget(QLabel("Nombre de la actividad:"))
+        self.txt_nombre = QLineEdit(actividad.nombre)
+        self.txt_nombre.setPlaceholderText("Nombre de la actividad")
+        layout.addWidget(self.txt_nombre)
+
+        if self.criterios_bloqueados_por_notas:
+            aviso = QFrame()
+            aviso.setStyleSheet(
+                "background-color:#FFF7ED; border:1px solid #FDBA74; border-radius:8px; padding:6px;"
+            )
+            aviso_lay = QVBoxLayout(aviso)
+            aviso_lay.setContentsMargins(8, 6, 8, 6)
+            lbl_aviso = QLabel(
+                "🔒 Esta actividad ya tiene notas guardadas: puedes editar el nombre, "
+                "pero los criterios están bloqueados para proteger las calificaciones."
+            )
+            lbl_aviso.setWordWrap(True)
+            lbl_aviso.setStyleSheet("color:#9A3412; font-size:12px; border:none; background:transparent;")
+            aviso_lay.addWidget(lbl_aviso)
+            layout.addWidget(aviso)
+            self.txt_buscar = None
+        else:
+            self.txt_buscar = QLineEdit()
+            self.txt_buscar.setPlaceholderText("Filtrar criterios por código o descripción...")
+            self.txt_buscar.textChanged.connect(self._filtrar)
+            layout.addWidget(self.txt_buscar)
+
+        self.lbl_count = QLabel()
+        layout.addWidget(self.lbl_count)
+
+        self.list_widget = QListWidget()
+        if not self.criterios_bloqueados_por_notas:
+            self.list_widget.itemChanged.connect(self._actualizar_conteo)
+        layout.addWidget(self.list_widget, 1)
+
+        self._poblar_lista()
+        self._actualizar_conteo()
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Guardar cambios")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self._validar)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _poblar_lista(self) -> None:
+        existentes = {c.codigo for c in self.criterios}
+        lista_criterios = list(self.criterios)
+        for cod in self.criterios_iniciales:
+            if cod not in existentes:
+                lista_criterios.append(
+                    CriterioEvaluacion(
+                        codigo=cod,
+                        area=self.actividad.area,
+                        curso=self.actividad.curso,
+                        competencia="",
+                        descripcion="Criterio asignado actualmente a esta actividad",
+                    )
+                )
+                existentes.add(cod)
+
+        iniciales_set = set(self.criterios_iniciales)
+        for c in sorted(lista_criterios, key=lambda x: x.codigo):
+            comp = c.competencia or "—"
+            item = QListWidgetItem(f"{c.codigo} (Comp. {comp}) — {c.descripcion}")
+            item.setData(Qt.ItemDataRole.UserRole, c.codigo)
+            marcado = c.codigo in iniciales_set
+            item.setCheckState(Qt.CheckState.Checked if marcado else Qt.CheckState.Unchecked)
+            if self.criterios_bloqueados_por_notas:
+                flags = item.flags() & ~Qt.ItemFlag.ItemIsEnabled & ~Qt.ItemFlag.ItemIsUserCheckable
+                item.setFlags(flags)
+            else:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            self.list_widget.addItem(item)
+
+    def _filtrar(self, texto: str) -> None:
+        q = texto.strip().lower()
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            it.setHidden(bool(q) and q not in it.text().lower())
+
+    def _actualizar_conteo(self) -> None:
+        n = len(self.get_criterios_seleccionados())
+        self.lbl_count.setText(f"Criterios asignados ({n} marcados):")
+
+    def _validar(self) -> None:
+        if not self.txt_nombre.text().strip():
+            QMessageBox.warning(self, "Faltan datos", "Introduce un nombre para la actividad.")
+            return
+        if not self.criterios_bloqueados_por_notas and not self.get_criterios_seleccionados():
+            QMessageBox.warning(self, "Faltan datos", "Marca al menos un criterio de evaluación.")
+            return
+        self.accept()
+
+    def get_nombre(self) -> str:
+        return self.txt_nombre.text().strip()
+
+    def get_criterios_seleccionados(self) -> list[str]:
+        if self.criterios_bloqueados_por_notas:
+            return list(self.criterios_iniciales)
+        res = []
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                res.append(str(it.data(Qt.ItemDataRole.UserRole)))
+        return res
+
+
 class GestionActividadesDialog(QDialog):
     def __init__(
         self,
         db: DatabaseManager,
         on_deleted: Callable[[str], None],
         on_duplicated: Optional[Callable[[str], None]] = None,
+        on_edited: Optional[Callable[[str], None]] = None,
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.db = db
         self.on_deleted = on_deleted
         self.on_duplicated = on_duplicated or on_deleted
+        self.on_edited = on_edited or on_deleted
         self.setWindowTitle("Gestión de Actividades de Evaluación")
-        self.setMinimumSize(620, 480)
+        self.setMinimumSize(680, 500)
 
         layout = QVBoxLayout(self)
         layout.addWidget(
-            QLabel("Lista completa de actividades creadas (puedes duplicar una actividad a otro grupo o eliminarla):")
+            QLabel("Lista completa de actividades creadas (puedes editar nombre/criterios, duplicar o eliminar):")
         )
 
         self.scroll = QScrollArea()
@@ -877,11 +1017,17 @@ class GestionActividadesDialog(QDialog):
             sub = QLabel(f"{sda_lbl} • {act.area} ({act.grupo})")
             sub.setStyleSheet("color:#1565C0; font-size:12px;")
             col.addWidget(sub)
-            c_lbl = QLabel(f"Criterios: {crits}")
+            c_lbl = QLabel(f"Criterios: {crits or '—'}")
             c_lbl.setWordWrap(True)
             c_lbl.setStyleSheet("color:#64748B; font-size:11px;")
             col.addWidget(c_lbl)
             h.addLayout(col, 1)
+
+            btn_edit = QPushButton("✏️ Editar")
+            btn_edit.setProperty("class", "outlinedBtn")
+            btn_edit.setToolTip("Editar nombre y criterios asignados")
+            btn_edit.clicked.connect(lambda _=False, a=act: self._editar(a))
+            h.addWidget(btn_edit)
 
             btn_dup = QPushButton("📋 Duplicar")
             btn_dup.setProperty("class", "outlinedBtn")
@@ -894,6 +1040,25 @@ class GestionActividadesDialog(QDialog):
             btn_del.clicked.connect(lambda _=False, a_id=act.id, a_nom=act.nombre: self._eliminar(a_id, a_nom))
             h.addWidget(btn_del)
             self.list_lay.addWidget(card)
+
+    def _editar(self, act: ActividadEvaluacion):
+        criterios = self.db.get_criterios_filtrados(act.area, act.grupo)
+        tiene_notas = self.db.actividad_tiene_notas(act.id)
+        dlg = EditarActividadDialog(
+            actividad=act,
+            criterios=criterios,
+            criterios_bloqueados_por_notas=tiene_notas,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            nuevo_nombre = dlg.get_nombre()
+            nuevos_criterios = dlg.get_criterios_seleccionados()
+            bloqueado = self.db.editar_actividad(act, nuevo_nombre, nuevos_criterios)
+            self._recargar()
+            if bloqueado:
+                self.on_edited(f"Nombre actualizado a '{nuevo_nombre}' (criterios conservados por tener notas)")
+            else:
+                self.on_edited(f"Actividad '{nuevo_nombre}' actualizada")
 
     def _duplicar(self, act: ActividadEvaluacion):
         unidades = self.db.get_todas_unidades()

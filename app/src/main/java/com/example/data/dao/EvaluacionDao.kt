@@ -56,6 +56,15 @@ interface EvaluacionDao {
     @Query("SELECT * FROM notas_evaluacion WHERE actividadId = :actividadId")
     fun getNotasPorActividad(actividadId: Long): Flow<List<NotaEvaluacion>>
 
+    @Query("SELECT * FROM notas_evaluacion WHERE actividadId = :actividadId")
+    suspend fun getNotasPorActividadDirecto(actividadId: Long): List<NotaEvaluacion>
+
+    @Query("SELECT COUNT(*) FROM notas_evaluacion WHERE actividadId = :actividadId AND valor IS NOT NULL")
+    suspend fun countNotasConValorPorActividad(actividadId: Long): Int
+
+    @Query("DELETE FROM notas_evaluacion WHERE actividadId = :actividadId AND criterioCodigo = :criterioCodigo AND valor IS NULL")
+    suspend fun deleteNotasVaciasDeCriterio(actividadId: Long, criterioCodigo: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdateNotas(notas: List<NotaEvaluacion>)
 

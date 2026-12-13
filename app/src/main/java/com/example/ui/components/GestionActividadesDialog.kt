@@ -9,15 +9,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,17 +43,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ActividadEvaluacion
+import com.example.data.model.CriterioEvaluacion
+import com.example.util.ActividadEdicionHelper
 import com.example.util.CsvParser
-import org.json.JSONArray
 
 @Composable
 fun GestionActividadesDialog(
     actividades: List<ActividadEvaluacion>,
     cursosDisponibles: List<String>,
+    criteriosCatalogo: List<CriterioEvaluacion>,
+    actividadesConNotasIds: Set<Long>,
+    onEditarActividad: (ActividadEvaluacion, String, List<String>) -> Unit,
     onDuplicarActividad: (ActividadEvaluacion, String) -> Unit,
     onEliminarActividad: (Long, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var actividadAEditar by remember { mutableStateOf<ActividadEvaluacion?>(null) }
     var actividadADuplicar by remember { mutableStateOf<ActividadEvaluacion?>(null) }
 
     AlertDialog(
@@ -60,7 +71,7 @@ fun GestionActividadesDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Duplica a otro grupo (nombre y criterios) o elimina actividades",
+                    text = "Edita nombre y criterios, duplica a otro grupo o elimina actividades",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -81,13 +92,9 @@ fun GestionActividadesDialog(
                         .heightIn(max = 360.dp)
                 ) {
                     items(actividades, key = { it.id }) { act ->
-                        val criterios = try {
-                            val arr = JSONArray(act.criteriosCodigosJson)
-                            val list = mutableListOf<String>()
-                            for (i in 0 until arr.length()) list.add(arr.getString(i))
-                            list.joinToString(", ")
-                        } catch (e: Exception) {
-                            "—"
+                        val criterios = remember(act.criteriosCodigosJson) {
+                            val lista = ActividadEdicionHelper.parsearCodigosCriteriosJson(act.criteriosCodigosJson)
+                            if (lista.isEmpty()) "—" else lista.joinToString(", ")
                         }
 
                         Card(
@@ -125,6 +132,18 @@ fun GestionActividadesDialog(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
+                                        onClick = { actividadAEditar = act },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("btn_editar_actividad_${act.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Editar nombre y criterios de la actividad",
+                                            tint = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    IconButton(
                                         onClick = { actividadADuplicar = act },
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
@@ -156,11 +175,31 @@ fun GestionActividadesDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("btn_cerrar_gestion_actividades")
+            ) {
                 Text("Cerrar")
             }
         }
     )
+
+    actividadAEditar?.let { act ->
+        val tieneNotas = actividadesConNotasIds.contains(act.id)
+        val criteriosParaEditar = remember(act.id, criteriosCatalogo) {
+            ActividadEdicionHelper.filtrarCriteriosParaActividad(act, criteriosCatalogo)
+        }
+        EditarActividadDialog(
+            actividad = act,
+            criteriosDisponibles = criteriosParaEditar,
+            criteriosBloqueadosPorNotas = tieneNotas,
+            onDismiss = { actividadAEditar = null },
+            onGuardar = { nuevoNombre, nuevosCriterios ->
+                onEditarActividad(act, nuevoNombre, nuevosCriterios)
+                actividadAEditar = null
+            }
+        )
+    }
 
     actividadADuplicar?.let { origen ->
         val cursoNumOrigen = CsvParser.extraerCursoNumero(origen.grupo)
@@ -266,3 +305,189 @@ fun GestionActividadesDialog(
         )
     }
 }
+
+@Composable
+fun EditarActividadDialog(
+    actividad: ActividadEvaluacion,
+    criteriosDisponibles: List<CriterioEvaluacion>,
+    criteriosBloqueadosPorNotas: Boolean,
+    onDismiss: () -> Unit,
+    onGuardar: (String, List<String>) -> Unit
+) {
+    val criteriosIniciales = remember(actividad.id, actividad.criteriosCodigosJson) {
+        ActividadEdicionHelper.parsearCodigosCriteriosJson(actividad.criteriosCodigosJson)
+    }
+    var nombre by remember(actividad.id) { mutableStateOf(actividad.nombre) }
+    var busqueda by remember(actividad.id) { mutableStateOf("") }
+    val seleccionados = remember(actividad.id) {
+        mutableStateListOf<String>().apply { addAll(criteriosIniciales) }
+    }
+
+    val criteriosFiltrados = remember(criteriosDisponibles, busqueda, criteriosBloqueadosPorNotas) {
+        criteriosDisponibles.filter {
+            busqueda.isBlank() ||
+                it.codigo.contains(busqueda, ignoreCase = true) ||
+                it.descripcion.contains(busqueda, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = "Editar Actividad de Evaluación",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${actividad.unidadSda.replace("SA", "SdA ")} • ${actividad.area} • ${actividad.grupo}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = nombre,
+                    onValueChange = { nombre = it },
+                    label = { Text("Nombre de la actividad") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_editar_nombre_actividad")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (criteriosBloqueadosPorNotas) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Criterios bloqueados",
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Esta actividad ya tiene notas guardadas: puedes editar el nombre, pero los criterios están bloqueados para proteger las calificaciones.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else {
+                    OutlinedTextField(
+                        value = busqueda,
+                        onValueChange = { busqueda = it },
+                        placeholder = { Text("Filtrar criterios...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_buscar_criterios_editar")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Text(
+                    text = "Criterios asignados (${seleccionados.size} marcados):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                ) {
+                    if (criteriosFiltrados.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No hay criterios disponibles para mostrar.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        items(criteriosFiltrados, key = { it.codigo }) { crit ->
+                            val estaMarcado = seleccionados.contains(crit.codigo)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { mod ->
+                                        if (!criteriosBloqueadosPorNotas) {
+                                            mod.clickable {
+                                                if (estaMarcado) seleccionados.remove(crit.codigo)
+                                                else seleccionados.add(crit.codigo)
+                                            }
+                                        } else {
+                                            mod
+                                        }
+                                    }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Checkbox(
+                                    checked = estaMarcado,
+                                    enabled = !criteriosBloqueadosPorNotas,
+                                    onCheckedChange = { chk ->
+                                        if (!criteriosBloqueadosPorNotas) {
+                                            if (chk) seleccionados.add(crit.codigo)
+                                            else seleccionados.remove(crit.codigo)
+                                        }
+                                    }
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${crit.codigo} (Comp. ${crit.competencia.ifBlank { "—" }})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (criteriosBloqueadosPorNotas)
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        else
+                                            MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = crit.descripcion,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onGuardar(nombre, seleccionados.toList()) },
+                enabled = nombre.isNotBlank() && (criteriosBloqueadosPorNotas || seleccionados.isNotEmpty()),
+                modifier = Modifier.testTag("btn_guardar_editar_actividad")
+            ) {
+                Text("Guardar cambios")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
