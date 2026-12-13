@@ -391,11 +391,13 @@ class EvaluacionView(QWidget):
                 self.table.setItem(r_idx, 1 + a_idx, it)
 
     def _on_cell_clicked(self, row: int, col: int):
-        if self.modo != "SDA" or col == 0:
+        if self.modo != "SDA":
+            self.on_toast("Para poner o editar notas, cambia a la pestaña 'Por SdAs (Actividades)'")
             return
-        if row < len(self._alumnos_cache) and (col - 1) < len(self._actividades_cache):
+        act_idx = 0 if col == 0 else (col - 1)
+        if row < len(self._alumnos_cache) and 0 <= act_idx < len(self._actividades_cache):
             al = self._alumnos_cache[row]
-            act = self._actividades_cache[col - 1]
+            act = self._actividades_cache[act_idx]
             criterios = self.db.get_todos_criterios()
             notas = self.db.get_todas_notas_directo()
 

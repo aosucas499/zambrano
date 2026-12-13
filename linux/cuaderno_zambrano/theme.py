@@ -191,12 +191,13 @@ QPushButton.chipBtn[selected="true"] {
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QTimeEdit {
     background-color: #FFFFFF;
     color: #1A1C1E;
-    border: 1px solid #CBD5E1;
+    border: 1.5px solid #94A3B8;
     border-radius: 8px;
     padding: 6px 10px;
 }
 
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {
+    background-color: #FFFFFF;
     border: 2px solid #1565C0;
 }
 
@@ -409,11 +410,16 @@ QPushButton.chipBtn[selected="true"] {
 }
 
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QTimeEdit {
-    background-color: #25292E;
-    color: #E2E8F0;
-    border: 1px solid #3A4149;
+    background-color: #16191D;
+    color: #F1F5F9;
+    border: 1.5px solid #475569;
     border-radius: 8px;
     padding: 6px 10px;
+}
+
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {
+    background-color: #16191D;
+    border: 2px solid #42A5F5;
 }
 
 QTabWidget::pane {

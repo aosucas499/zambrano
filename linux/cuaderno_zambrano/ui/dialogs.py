@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -545,7 +545,7 @@ class CalificarAlumnoDialog(QDialog):
         )
         self.alumno_actual = self.alumnos_lista[self.indice_actual] if self.alumnos_lista else alumno
 
-        self.setMinimumWidth(500)
+        self.setMinimumSize(520, 420)
         layout = QVBoxLayout(self)
 
         # Cabecera de alumno con flechas anterior / siguiente
@@ -554,6 +554,8 @@ class CalificarAlumnoDialog(QDialog):
         self.btn_prev.setProperty("class", "outlinedBtn")
         self.btn_prev.setMinimumWidth(48)
         self.btn_prev.setMinimumHeight(40)
+        self.btn_prev.setAutoDefault(False)
+        self.btn_prev.setDefault(False)
         self.btn_prev.setToolTip("Guardar notas y pasar al alumno anterior")
         self.btn_prev.clicked.connect(lambda: self._cambiar_alumno(-1))
 
@@ -572,6 +574,8 @@ class CalificarAlumnoDialog(QDialog):
         self.btn_next.setProperty("class", "outlinedBtn")
         self.btn_next.setMinimumWidth(48)
         self.btn_next.setMinimumHeight(40)
+        self.btn_next.setAutoDefault(False)
+        self.btn_next.setDefault(False)
         self.btn_next.setToolTip("Guardar notas y pasar al alumno siguiente")
         self.btn_next.clicked.connect(lambda: self._cambiar_alumno(1))
 
@@ -592,6 +596,8 @@ class CalificarAlumnoDialog(QDialog):
         lbl_help.setWordWrap(True)
         btn_clear_all = QPushButton("Limpiar todas")
         btn_clear_all.setProperty("class", "dangerBtn")
+        btn_clear_all.setAutoDefault(False)
+        btn_clear_all.setDefault(False)
         btn_clear_all.clicked.connect(self._limpiar_todas)
         row_help.addWidget(lbl_help, 1)
         row_help.addWidget(btn_clear_all)
@@ -607,8 +613,21 @@ class CalificarAlumnoDialog(QDialog):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setMinimumHeight(180)
         cont = QWidget()
         form = QVBoxLayout(cont)
+        form.setAlignment(Qt.AlignmentFlag.AlignTop)
+        form.setContentsMargins(4, 6, 4, 6)
+        form.setSpacing(10)
+
+        if not codigos:
+            lbl_vacio = QLabel(
+                "Esta actividad no tiene criterios configurados. Crea una actividad con criterios para poder calificar."
+            )
+            lbl_vacio.setWordWrap(True)
+            lbl_vacio.setStyleSheet("color:#64748B; padding:12px;")
+            form.addWidget(lbl_vacio)
 
         for cod in codigos:
             crit = crit_map.get(cod)
@@ -619,9 +638,15 @@ class CalificarAlumnoDialog(QDialog):
 
             row_input = QHBoxLayout()
             edt = QLineEdit()
+            edt.setEnabled(True)
+            edt.setReadOnly(False)
+            edt.setMinimumHeight(38)
+            edt.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             edt.setPlaceholderText("Nota (1.0 - 10.0)")
             btn_clear = QPushButton("Limpiar")
             btn_clear.setProperty("class", "outlinedBtn")
+            btn_clear.setAutoDefault(False)
+            btn_clear.setDefault(False)
             btn_clear.clicked.connect(lambda _=False, e=edt: e.clear())
             row_input.addWidget(edt, 1)
             row_input.addWidget(btn_clear)
@@ -668,10 +693,14 @@ class CalificarAlumnoDialog(QDialog):
             else:
                 edt.clear()
 
+        QTimer.singleShot(0, self._enfocar_primer_input)
+
+    def _enfocar_primer_input(self) -> None:
         if self.inputs:
             first_edt = next(iter(self.inputs.values()))
-            first_edt.setFocus()
-            first_edt.selectAll()
+            first_edt.setFocus(Qt.FocusReason.OtherFocusReason)
+            if first_edt.text():
+                first_edt.selectAll()
 
     def _cambiar_alumno(self, delta: int) -> None:
         nuevo_idx = self.indice_actual + delta

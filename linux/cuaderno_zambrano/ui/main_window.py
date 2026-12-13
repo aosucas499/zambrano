@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -180,7 +181,11 @@ class MainWindow(QMainWindow):
             self.import_view.restaurar_copia_json(initial_backup_path)
 
     def _aplicar_tema(self):
-        self.setStyleSheet(theme.DARK_STYLESHEET if self.dark_mode else theme.LIGHT_STYLESHEET)
+        qss = theme.DARK_STYLESHEET if self.dark_mode else theme.LIGHT_STYLESHEET
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(qss)
+        self.setStyleSheet(qss)
         self.btn_theme.setText("☀ Claro" if self.dark_mode else "🌙 Oscuro")
 
     def _toggle_theme(self):
