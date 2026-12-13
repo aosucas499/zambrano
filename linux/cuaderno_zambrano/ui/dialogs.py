@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import csv_parser
 from ..database import DatabaseManager
 from ..models import ActividadEvaluacion, Alumno, CriterioEvaluacion, DiarioClase, HorarioSlot, NotaEvaluacion
 
