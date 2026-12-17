@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.model.Alumno
 import com.example.data.model.CriterioEvaluacion
+import com.example.data.model.NotaEvaluacion
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
@@ -29,6 +30,37 @@ object EvaluacionPdfExporter {
         val mediasCriterios: Map<String, Double>,
         val mediaGlobal: Double?
     )
+
+    fun calcularFilasGlobales(
+        alumnos: List<Alumno>,
+        criterios: List<CriterioEvaluacion>,
+        todasLasNotas: List<NotaEvaluacion>
+    ): List<FilaAlumnoGlobal> {
+        val alumnosOrdenados = alumnos.sortedWith(
+            compareBy<Alumno> { it.primerApellido.lowercase() }
+                .thenBy { it.segundoApellido.lowercase() }
+                .thenBy { it.nombre.lowercase() }
+        )
+        return alumnosOrdenados.map { al ->
+            val mediasPorCrit = linkedMapOf<String, Double>()
+            criterios.forEach { c ->
+                val notasHist = todasLasNotas.filter { n ->
+                    n.alumnoNombre.equals(al.nombreCompleto, ignoreCase = true) &&
+                        n.criterioCodigo == c.codigo &&
+                        n.valor != null
+                }
+                if (notasHist.isNotEmpty()) {
+                    mediasPorCrit[c.codigo] = notasHist.mapNotNull { it.valor }.average()
+                }
+            }
+            val mediaGlobal = if (mediasPorCrit.isNotEmpty()) mediasPorCrit.values.average() else null
+            FilaAlumnoGlobal(
+                alumno = al,
+                mediasCriterios = mediasPorCrit,
+                mediaGlobal = mediaGlobal
+            )
+        }
+    }
 
     fun generarPdfGlobal(
         context: Context,

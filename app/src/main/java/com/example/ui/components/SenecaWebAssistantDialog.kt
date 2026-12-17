@@ -158,8 +158,22 @@ fun SenecaWebAssistantDialog(
         }
     }
 
-    var criterioSeleccionado by remember(actividadActual?.id, criteriosActividad) {
-        mutableStateOf(criteriosActividad.firstOrNull() ?: SenecaWebAssistantHelper.CRITERIO_TODOS)
+    val conteosPorCriterio = remember(actividadActual?.id, criteriosActividad, notas) {
+        val actId = actividadActual?.id ?: return@remember emptyMap<String, Int>()
+        criteriosActividad.associateWith { cod ->
+            notas.count { n -> n.actividadId == actId && n.criterioCodigo == cod && n.valor != null }
+        }
+    }
+
+    var criterioSeleccionado by remember(actividadActual?.id, criteriosActividad, unidadSda) {
+        val inicial = if (unidadSda == "GLOBAL") {
+            criteriosActividad.firstOrNull { (conteosPorCriterio[it] ?: 0) > 0 }
+                ?: criteriosActividad.firstOrNull()
+                ?: SenecaWebAssistantHelper.CRITERIO_TODOS
+        } else {
+            criteriosActividad.firstOrNull() ?: SenecaWebAssistantHelper.CRITERIO_TODOS
+        }
+        mutableStateOf(inicial)
     }
     var formatoSeleccionado by remember { mutableStateOf(FormatoNotaSeneca.COMA) }
     var columnaIndice by remember { mutableIntStateOf(0) } // 0 = Auto
@@ -410,8 +424,13 @@ fun SenecaWebAssistantDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val sdaHeader = if (unidadSda == "GLOBAL") {
+                            "Registro Global (Criterios)"
+                        } else {
+                            unidadSda.replace("SA", "SdA ")
+                        }
                         Text(
-                            text = "${unidadSda.replace("SA", "SdA ")} · $area · ${grupo.ifBlank { "Grupo" }}",
+                            text = "$sdaHeader · $area · ${grupo.ifBlank { "Grupo" }}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                             maxLines = 1,
@@ -453,7 +472,11 @@ fun SenecaWebAssistantDialog(
                     ) {
                         if (actividades.isEmpty()) {
                             Text(
-                                text = "No hay actividades creadas en esta SdA todavía. Crea una actividad y califica al alumnado antes de volcar en Séneca.",
+                                text = if (unidadSda == "GLOBAL") {
+                                    "No hay criterios evaluables cargados para esta área."
+                                } else {
+                                    "No hay actividades creadas en esta SdA todavía. Crea una actividad y califica al alumnado antes de volcar en Séneca."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -528,10 +551,12 @@ fun SenecaWebAssistantDialog(
                                     ) {
                                         criteriosActividad.forEach { cod ->
                                             val desc = critDescMap[cod].orEmpty()
+                                            val cnt = conteosPorCriterio[cod] ?: 0
+                                            val tituloItem = if (unidadSda == "GLOBAL") "$cod ($cnt notas)" else cod
                                             DropdownMenuItem(
                                                 text = {
                                                     Column {
-                                                        Text(cod, fontWeight = FontWeight.Bold)
+                                                        Text(tituloItem, fontWeight = FontWeight.Bold)
                                                         if (desc.isNotBlank()) {
                                                             Text(
                                                                 text = desc,

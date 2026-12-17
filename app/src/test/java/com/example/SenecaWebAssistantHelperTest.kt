@@ -2,8 +2,11 @@ package com.example
 
 import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
+import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
+import com.example.util.EvaluacionPdfExporter
 import com.example.util.FormatoNotaSeneca
+import com.example.util.SenecaCsvExporter
 import com.example.util.SenecaWebAssistantHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -242,5 +245,104 @@ class SenecaWebAssistantHelperTest {
         assertEquals(SenecaWebAssistantHelper.MODO_FICHA_ALUMNO, diagModal.modoPantalla)
         assertEquals("García López, Lucía", diagModal.alumnoDetectadoEnFicha)
         assertFalse(diagModal.puedeAvanzarEnFicha)
+    }
+
+    @Test
+    fun exportarCsvGlobalYVolcadoDirectoCriterios() {
+        val criterios = listOf(
+            CriterioEvaluacion(
+                id = 1L,
+                area = "Matemáticas",
+                curso = "3º",
+                ceNumero = "1",
+                codigo = "1.1.a",
+                descripcion = "Interpretar \"problemas\" sencillos de la vida cotidiana"
+            ),
+            CriterioEvaluacion(
+                id = 2L,
+                area = "Matemáticas",
+                curso = "3º",
+                ceNumero = "2",
+                codigo = "2.1.a",
+                descripcion = "Resolver operaciones básicas con fluidez"
+            )
+        )
+        val notasMultiples = listOf(
+            NotaEvaluacion(
+                id = 1L,
+                alumnoNombre = "García López, Lucía",
+                actividadId = 10L,
+                area = "Matemáticas",
+                curso = "3º",
+                grupo = "3ºA",
+                unidadSda = "SA1",
+                criterioCodigo = "1.1.a",
+                valor = 8.0
+            ),
+            NotaEvaluacion(
+                id = 2L,
+                alumnoNombre = "García López, Lucía",
+                actividadId = 11L,
+                area = "Matemáticas",
+                curso = "3º",
+                grupo = "3ºA",
+                unidadSda = "SA2",
+                criterioCodigo = "1.1.a",
+                valor = 9.0
+            ),
+            NotaEvaluacion(
+                id = 3L,
+                alumnoNombre = "García López, Lucía",
+                actividadId = 10L,
+                area = "Matemáticas",
+                curso = "3º",
+                grupo = "3ºA",
+                unidadSda = "SA1",
+                criterioCodigo = "2.1.a",
+                valor = 7.0
+            )
+        )
+
+        val filasGlobales = EvaluacionPdfExporter.calcularFilasGlobales(alumnos, criterios, notasMultiples)
+        val (tsv, csv) = SenecaCsvExporter.construirDatosSenecaGlobal(criterios, filasGlobales)
+
+        assertTrue(csv.startsWith("\uFEFF"))
+        assertTrue(tsv.contains("Apellidos, Nombre\tMedia Global\t1.1.a - Interpretar"))
+        assertTrue(csv.contains("\"1.1.a - Interpretar \"\"problemas\"\" sencillos de la vida cotidiana\""))
+        assertTrue(csv.contains("\"2.1.a - Resolver operaciones básicas con fluidez\""))
+        assertTrue(tsv.contains("García López, Lucía\t7,75\t8,5\t7,0"))
+        assertTrue(csv.contains("\"García López, Lucía\";\"7,75\";\"8,5\";\"7,0\""))
+        assertTrue(tsv.contains("Martín Ruiz, Hugo\t—\t—\t—"))
+
+        val (actsGlobales, notasGlobales) = SenecaWebAssistantHelper.prepararDatosAsistenteGlobal(
+            area = "Matemáticas",
+            curso = "3º",
+            grupo = "3ºA",
+            criterios = criterios,
+            filasGlobales = filasGlobales
+        )
+        assertEquals(1, actsGlobales.size)
+        assertEquals("GLOBAL", actsGlobales[0].unidadSda)
+        assertEquals(SenecaWebAssistantHelper.GLOBAL_VIRTUAL_ACTIVIDAD_ID, actsGlobales[0].id)
+
+        val filasVolcado = SenecaWebAssistantHelper.construirFilasVolcado(
+            alumnos = alumnos,
+            actividad = actsGlobales[0],
+            criteriosActividad = listOf("1.1.a", "2.1.a"),
+            notas = notasGlobales,
+            formato = FormatoNotaSeneca.COMA
+        )
+        val lucia = filasVolcado.first { it.alumno.id == 1L }
+        assertEquals("8,5", lucia.notasPorCriterio["1.1.a"])
+        assertEquals("7,0", lucia.notasPorCriterio["2.1.a"])
+
+        val js = SenecaWebAssistantHelper.generarScriptVolcado(
+            filas = filasVolcado,
+            actividadNombre = actsGlobales[0].nombre,
+            criterioSeleccionado = "1.1.a",
+            criteriosActividad = listOf("1.1.a", "2.1.a")
+        )
+        assertTrue(js.contains("8,5"))
+        assertTrue(js.contains("García López, Lucía"))
     }
 }

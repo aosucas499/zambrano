@@ -4,11 +4,12 @@ import json
 from dataclasses import dataclass, field
 from enum import Enum
 
-from .models import ActividadEvaluacion, Alumno, NotaEvaluacion
+from .models import ActividadEvaluacion, Alumno, CriterioEvaluacion, FilaAlumnoGlobal, NotaEvaluacion
 
 URL_SENECA_PORTAL = "https://seneca.juntadeandalucia.es"
 URL_PORTAL_DOCENTE = "https://portaldocente.juntadeandalucia.es/portaldocente/"
 CRITERIO_TODOS = "__ALL__"
+GLOBAL_VIRTUAL_ACTIVIDAD_ID = -1
 
 MODO_MULTI_ALUMNO = "MULTI_ALUMNO"
 MODO_NAVEGACION_ALUMNO = "NAVEGACION_POR_ALUMNO"
@@ -162,6 +163,49 @@ def construir_filas_volcado(
             )
         )
     return resultado
+
+
+def preparar_datos_asistente_global(
+    area: str,
+    curso: str,
+    grupo: str,
+    criterios: list[CriterioEvaluacion],
+    filas_globales: list[FilaAlumnoGlobal],
+) -> tuple[list[ActividadEvaluacion], list[NotaEvaluacion]]:
+    if not criterios:
+        return [], []
+    codigos = [c.codigo for c in criterios]
+    nombre_virtual = f"Medias Globales ({area})" if area.strip() else "Medias Globales por Criterio"
+    actividad_virtual = ActividadEvaluacion(
+        id=GLOBAL_VIRTUAL_ACTIVIDAD_ID,
+        nombre=nombre_virtual,
+        area=area,
+        curso=curso,
+        grupo=grupo,
+        unidadSda="GLOBAL",
+        criteriosCodigosJson=json.dumps(codigos, ensure_ascii=False),
+    )
+    notas_globales: list[NotaEvaluacion] = []
+    next_id = 1
+    for fila in filas_globales:
+        for crit in criterios:
+            media = fila.mediasCriterios.get(crit.codigo)
+            if media is not None:
+                notas_globales.append(
+                    NotaEvaluacion(
+                        id=next_id,
+                        alumnoNombre=fila.alumno.nombreCompleto,
+                        actividadId=GLOBAL_VIRTUAL_ACTIVIDAD_ID,
+                        area=area,
+                        curso=curso,
+                        grupo=grupo,
+                        unidadSda="GLOBAL",
+                        criterioCodigo=crit.codigo,
+                        valor=float(media),
+                    )
+                )
+                next_id += 1
+    return [actividad_virtual], notas_globales
 
 
 def construir_texto_columna_criterio(

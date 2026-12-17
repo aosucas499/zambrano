@@ -273,7 +273,9 @@ class MainActivity : ComponentActivity() {
                                 onCalificarAlumno = { alu, act -> viewModel.abrirCalificacion(alu, act) },
                                 onExportarSeneca = { viewModel.exportarSdaSeneca(context) },
                                 onImportarNotasCsv = { uri, act -> viewModel.importarNotasActividadCsv(context, uri, act) },
-                                onAbrirAsistenteSeneca = { viewModel.abrirAsistenteSenecaWeb() },
+                                onAbrirAsistenteSeneca = { viewModel.abrirAsistenteSenecaWeb(modoGlobal = false) },
+                                onExportarSenecaGlobal = { viewModel.exportarGlobalSeneca(context) },
+                                onAbrirAsistenteSenecaGlobal = { viewModel.abrirAsistenteSenecaWeb(modoGlobal = true) },
                                 onExportarPdfGlobal = { viewModel.exportarPdfGlobal(context) },
                                 onAbrirGestionActividades = { viewModel.abrirGestionActividadesDialog() },
                                 onBusquedaCompaneroChanged = { viewModel.setBusquedaCompaneros(it) },
@@ -395,14 +397,39 @@ class MainActivity : ComponentActivity() {
 
                     // Asistente Web integrado para volcar notas al Cuaderno de Séneca (en ventana principal para evitar bloqueos de teclado/foco en 2FA)
                     if (uiState.mostrarAsistenteSenecaWeb) {
+                        val datosGlobalAsistente = remember(
+                            uiState.asistenteSenecaModoGlobal,
+                            uiState.evaluacionAreaSeleccionada,
+                            uiState.evaluacionCursoSeleccionado,
+                            alumnosEvaluacion,
+                            criteriosEvaluacion,
+                            notasEvaluacion
+                        ) {
+                            if (uiState.asistenteSenecaModoGlobal) {
+                                val filas = com.example.util.EvaluacionPdfExporter.calcularFilasGlobales(
+                                    alumnos = alumnosEvaluacion,
+                                    criterios = criteriosEvaluacion,
+                                    todasLasNotas = notasEvaluacion
+                                )
+                                com.example.util.SenecaWebAssistantHelper.prepararDatosAsistenteGlobal(
+                                    area = uiState.evaluacionAreaSeleccionada,
+                                    curso = CsvParser.extraerCursoNumero(uiState.evaluacionCursoSeleccionado),
+                                    grupo = uiState.evaluacionCursoSeleccionado,
+                                    criterios = criteriosEvaluacion,
+                                    filasGlobales = filas
+                                )
+                            } else {
+                                null
+                            }
+                        }
                         SenecaWebAssistantDialog(
-                            unidadSda = uiState.evaluacionUnidadSda,
+                            unidadSda = if (uiState.asistenteSenecaModoGlobal) "GLOBAL" else uiState.evaluacionUnidadSda,
                             area = uiState.evaluacionAreaSeleccionada,
                             grupo = uiState.evaluacionCursoSeleccionado,
                             alumnos = alumnosEvaluacion,
-                            actividades = actividadesEvaluacion,
+                            actividades = datosGlobalAsistente?.first ?: actividadesEvaluacion,
                             criteriosCatalogo = criteriosEvaluacion,
-                            notas = notasEvaluacion,
+                            notas = datosGlobalAsistente?.second ?: notasEvaluacion,
                             onMensaje = { msg -> viewModel.mostrarMensaje(msg) },
                             onDismiss = { viewModel.cerrarAsistenteSenecaWeb() }
                         )

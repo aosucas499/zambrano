@@ -96,6 +96,71 @@ def nombre_sugerido_seneca_csv(area: str, grupo: str, unidad_sda: str) -> str:
     return f"Seneca_{unidad_sda}_{clean_area}_{clean_grupo}.csv"
 
 
+def _csv_escapar(valor: str) -> str:
+    return '"' + valor.replace('"', '""') + '"'
+
+
+def construir_datos_seneca_global(
+    criterios: list[CriterioEvaluacion],
+    filas: list[FilaAlumnoGlobal],
+) -> tuple[str, str]:
+    """Devuelve (texto_tabulado_portapapeles, contenido_csv_con_bom) para Registro Global."""
+    filas_ordenadas = sorted(
+        filas,
+        key=lambda f: (
+            f.alumno.primerApellido.lower(),
+            f.alumno.segundoApellido.lower(),
+            f.alumno.nombre.lower(),
+        ),
+    )
+
+    cabeceras = ["Apellidos, Nombre", "Media Global"]
+    for crit in criterios:
+        desc_limpia = " ".join((crit.descripcion or "").split())
+        cabecera = f"{crit.codigo} - {desc_limpia}" if desc_limpia else crit.codigo
+        cabeceras.append(cabecera)
+
+    lineas_tsv = ["\t".join(c.replace("\t", " ") for c in cabeceras)]
+    lineas_csv = [";".join(_csv_escapar(c) for c in cabeceras)]
+
+    for f in filas_ordenadas:
+        nombre_seneca = f.alumno.nombre_seneca
+        media_txt = f"{f.mediaGlobal:.2f}".replace(".", ",") if f.mediaGlobal is not None else "—"
+        fila_tsv = [nombre_seneca, media_txt]
+        fila_csv = [_csv_escapar(nombre_seneca), _csv_escapar(media_txt)]
+
+        for crit in criterios:
+            nota = f.mediasCriterios.get(crit.codigo)
+            nota_txt = f"{nota:.1f}".replace(".", ",") if nota is not None else "—"
+            fila_tsv.append(nota_txt)
+            fila_csv.append(_csv_escapar(nota_txt))
+
+        lineas_tsv.append("\t".join(fila_tsv))
+        lineas_csv.append(";".join(fila_csv))
+
+    tsv_str = "\n".join(lineas_tsv) + "\n"
+    csv_str = "\uFEFF" + "\n".join(lineas_csv) + "\n"
+    return tsv_str, csv_str
+
+
+def exportar_seneca_global_csv(
+    ruta_destino: Path | str,
+    criterios: list[CriterioEvaluacion],
+    filas: list[FilaAlumnoGlobal],
+) -> tuple[str, Path]:
+    tsv_str, csv_str = construir_datos_seneca_global(criterios, filas)
+    path = Path(ruta_destino)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(csv_str, encoding="utf-8")
+    return tsv_str, path
+
+
+def nombre_sugerido_seneca_global_csv(area: str, grupo: str) -> str:
+    clean_area = re.sub(r"[^a-zA-Z0-9]", "_", area)
+    clean_grupo = re.sub(r"[^a-zA-Z0-9]", "_", grupo)
+    return f"Seneca_Global_{clean_area}_{clean_grupo}.csv"
+
+
 def _dividir_texto_en_lineas(texto: str, metrics, ancho_max: int) -> list[str]:
     lineas_resultado: list[str] = []
     for parrafo in texto.split("\n"):

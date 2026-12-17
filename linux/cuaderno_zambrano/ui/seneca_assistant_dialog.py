@@ -157,7 +157,7 @@ class SenecaAssistantDialog(QDialog):
         hdr.setProperty("class", "cardInfo")
         hdr_lay = QHBoxLayout(hdr)
         hdr_lay.setContentsMargins(12, 8, 12, 8)
-        sda_lbl = unidad_sda.replace("SA", "SdA ")
+        sda_lbl = "Registro Global (Criterios)" if unidad_sda == "GLOBAL" else unidad_sda.replace("SA", "SdA ")
         lbl_title = QLabel(
             f"<b style='font-size:15px;'>Asistente Web de Séneca</b> &nbsp;•&nbsp; "
             f"{sda_lbl} · {area} · {grupo or 'Todos'}"
@@ -547,10 +547,20 @@ class SenecaAssistantDialog(QDialog):
         except Exception:
             cods = []
         self._criterios_act_actual = cods
+        conteos_por_crit: dict[str, int] = {}
         for cod in cods:
-            self.cmb_criterio.addItem(f"Criterio {cod}", cod)
+            cnt = sum(
+                1 for n in self.notas
+                if n.actividadId == act.id and n.criterioCodigo == cod and n.valor is not None
+            )
+            conteos_por_crit[cod] = cnt
+            etiqueta = f"Criterio {cod} ({cnt} notas)" if self.unidad_sda == "GLOBAL" else f"Criterio {cod}"
+            self.cmb_criterio.addItem(etiqueta, cod)
         if len(cods) > 1:
             self.cmb_criterio.addItem(f"Todos los criterios ({len(cods)} columnas)", CRITERIO_TODOS)
+        if self.unidad_sda == "GLOBAL":
+            idx_con_notas = next((i for i, cod in enumerate(cods) if conteos_por_crit.get(cod, 0) > 0), 0)
+            self.cmb_criterio.setCurrentIndex(idx_con_notas)
         self.cmb_criterio.blockSignals(False)
         self._refrescar_preview()
 
@@ -570,7 +580,11 @@ class SenecaAssistantDialog(QDialog):
         if act is None:
             self._filas_actuales = []
             self.preview_table.setRowCount(0)
-            self.lbl_resumen_notas.setText("No hay actividades en esta SdA.")
+            self.lbl_resumen_notas.setText(
+                "No hay criterios evaluables cargados para esta área."
+                if self.unidad_sda == "GLOBAL"
+                else "No hay actividades en esta SdA."
+            )
             self.btn_volcar.setEnabled(False)
             self.btn_diagnostico.setEnabled(False)
             self.btn_copy_col.setEnabled(False)

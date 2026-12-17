@@ -113,6 +113,8 @@ fun ResumenScreen(
     onExportarSeneca: () -> Unit,
     onImportarNotasCsv: (Uri, ActividadEvaluacion) -> Unit,
     onAbrirAsistenteSeneca: () -> Unit,
+    onExportarSenecaGlobal: () -> Unit,
+    onAbrirAsistenteSenecaGlobal: () -> Unit,
     onExportarPdfGlobal: () -> Unit,
     onAbrirGestionActividades: () -> Unit,
     onBusquedaCompaneroChanged: (String) -> Unit,
@@ -219,6 +221,8 @@ fun ResumenScreen(
                     onExportarSeneca = onExportarSeneca,
                     onImportarNotasCsv = onImportarNotasCsv,
                     onAbrirAsistenteSeneca = onAbrirAsistenteSeneca,
+                    onExportarSenecaGlobal = onExportarSenecaGlobal,
+                    onAbrirAsistenteSenecaGlobal = onAbrirAsistenteSenecaGlobal,
                     onExportarPdfGlobal = onExportarPdfGlobal,
                     onAbrirGestionActividades = onAbrirGestionActividades,
                     onIrAImportarArchivos = { pestanaActual = 2 }

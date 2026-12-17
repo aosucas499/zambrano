@@ -1079,6 +1079,79 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(diag_modal.modo_pantalla, seneca_assistant.MODO_FICHA_ALUMNO)
         self.assertFalse(diag_modal.puede_avanzar_en_ficha)
 
+    def test_exportar_csv_global_y_volcado_seneca_criterios(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        c1, c2 = criterios[0], criterios[1]
+
+        act1 = ActividadEvaluacion(
+            nombre="Lectura Global 1",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([c1.codigo, c2.codigo]),
+        )
+        act1.id = self.db.crear_actividad(act1, [c1.codigo, c2.codigo], alumnos)
+        act2 = ActividadEvaluacion(
+            nombre="Lectura Global 2",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA2",
+            criteriosCodigosJson=json.dumps([c1.codigo]),
+        )
+        act2.id = self.db.crear_actividad(act2, [c1.codigo], alumnos)
+
+        al = alumnos[0]
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act1, {c1.codigo: 8.0, c2.codigo: 7.0})
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act2, {c1.codigo: 9.0})
+
+        notas = self.db.get_todas_notas_directo()
+        filas = self.db.calcular_filas_globales(alumnos, criterios[:2], notas)
+
+        tsv, csv_txt = exporters.construir_datos_seneca_global(criterios[:2], filas)
+        self.assertTrue(csv_txt.startswith("\uFEFF"))
+        self.assertIn("Apellidos, Nombre", tsv)
+        self.assertIn("Media Global", tsv)
+        self.assertIn(f"{c1.codigo} - {c1.descripcion}", tsv)
+        self.assertIn(f"{c2.codigo} - {c2.descripcion}", csv_txt)
+        # Media c1 = (8+9)/2 = 8.5, c2 = 7.0, Media Global = (8.5+7.0)/2 = 7.75
+        self.assertIn(f"{al.nombre_seneca}\t7,75\t8,5\t7,0", tsv)
+
+        out_csv = Path(self.tmp_dir.name) / exporters.nombre_sugerido_seneca_global_csv("Lengua", "3º Literatura Infantil")
+        _, path_written = exporters.exportar_seneca_global_csv(out_csv, criterios[:2], filas)
+        self.assertTrue(path_written.exists())
+        self.assertIn('"7,75";"8,5";"7,0"', path_written.read_text(encoding="utf-8"))
+
+        acts_g, notas_g = seneca_assistant.preparar_datos_asistente_global(
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            criterios=criterios[:2],
+            filas_globales=filas,
+        )
+        self.assertEqual(len(acts_g), 1)
+        self.assertEqual(acts_g[0].unidadSda, "GLOBAL")
+        self.assertEqual(acts_g[0].id, seneca_assistant.GLOBAL_VIRTUAL_ACTIVIDAD_ID)
+
+        filas_volcado = seneca_assistant.construir_filas_volcado(
+            alumnos, acts_g[0], [c1.codigo, c2.codigo], notas_g, FormatoNotaSeneca.COMA
+        )
+        fila_al = next(f for f in filas_volcado if f.alumno.id == al.id)
+        self.assertEqual(fila_al.notas_por_criterio[c1.codigo], "8,5")
+        self.assertEqual(fila_al.notas_por_criterio[c2.codigo], "7,0")
+
+        js = seneca_assistant.generar_script_volcado(
+            filas=filas_volcado,
+            actividad_nombre=acts_g[0].nombre,
+            criterio_seleccionado=c1.codigo,
+            criterios_actividad=[c1.codigo, c2.codigo],
+        )
+        self.assertIn("8,5", js)
+        self.assertIn(al.nombre_seneca, js)
+
 
 if __name__ == "__main__":
     unittest.main()

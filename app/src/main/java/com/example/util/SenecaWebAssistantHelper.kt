@@ -2,6 +2,7 @@ package com.example.util
 
 import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
+import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,6 +87,7 @@ object SenecaWebAssistantHelper {
     const val URL_SENECA_PORTAL = "https://seneca.juntadeandalucia.es"
     const val URL_PORTAL_DOCENTE = "https://portaldocente.juntadeandalucia.es/portaldocente/"
     const val CRITERIO_TODOS = "__ALL__"
+    const val GLOBAL_VIRTUAL_ACTIVIDAD_ID = -1L
 
     const val MODO_MULTI_ALUMNO = "MULTI_ALUMNO"
     const val MODO_NAVEGACION_ALUMNO = "NAVEGACION_POR_ALUMNO"
@@ -149,6 +151,53 @@ object SenecaWebAssistantHelper {
                 notasPorCriterio = mapCrit
             )
         }
+    }
+
+    fun prepararDatosAsistenteGlobal(
+        area: String,
+        curso: String,
+        grupo: String,
+        criterios: List<CriterioEvaluacion>,
+        filasGlobales: List<EvaluacionPdfExporter.FilaAlumnoGlobal>
+    ): Pair<List<ActividadEvaluacion>, List<NotaEvaluacion>> {
+        if (criterios.isEmpty()) return emptyList<ActividadEvaluacion>() to emptyList()
+
+        val codigosJson = JSONArray().apply {
+            criterios.forEach { put(it.codigo) }
+        }.toString()
+        val nombreVirtual = if (area.isNotBlank()) "Medias Globales ($area)" else "Medias Globales por Criterio"
+        val actividadVirtual = ActividadEvaluacion(
+            id = GLOBAL_VIRTUAL_ACTIVIDAD_ID,
+            nombre = nombreVirtual,
+            area = area,
+            curso = curso,
+            grupo = grupo,
+            unidadSda = "GLOBAL",
+            criteriosCodigosJson = codigosJson
+        )
+        val notasGlobales = mutableListOf<NotaEvaluacion>()
+        var nextId = 1L
+        filasGlobales.forEach { fila ->
+            criterios.forEach { crit ->
+                val media = fila.mediasCriterios[crit.codigo]
+                if (media != null) {
+                    notasGlobales.add(
+                        NotaEvaluacion(
+                            id = nextId++,
+                            alumnoNombre = fila.alumno.nombreCompleto,
+                            actividadId = GLOBAL_VIRTUAL_ACTIVIDAD_ID,
+                            area = area,
+                            curso = curso,
+                            grupo = grupo,
+                            unidadSda = "GLOBAL",
+                            criterioCodigo = crit.codigo,
+                            valor = media
+                        )
+                    )
+                }
+            }
+        }
+        return listOf(actividadVirtual) to notasGlobales
     }
 
     fun construirTextoColumnaCriterio(

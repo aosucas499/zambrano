@@ -106,11 +106,20 @@ class EvaluacionView(QWidget):
         self.bar_global.setProperty("class", "cardInfo")
         bg_lay = QHBoxLayout(self.bar_global)
         bg_lay.setContentsMargins(12, 8, 12, 8)
+        bg_lay.setSpacing(8)
         self.lbl_global_info = QLabel()
+        btn_seneca_web_global = QPushButton("🌐 Volcar en Séneca")
+        btn_seneca_web_global.setProperty("class", "tealBtn")
+        btn_seneca_web_global.clicked.connect(self._abrir_asistente_seneca_global)
+        btn_seneca_global = QPushButton("📋 Copiar Séneca / Exportar CSV")
+        btn_seneca_global.setProperty("class", "amberBtn")
+        btn_seneca_global.clicked.connect(self._exportar_seneca_global)
         btn_pdf_global = QPushButton("📄 Informe PDF Global")
         btn_pdf_global.setProperty("class", "primaryBtn")
         btn_pdf_global.clicked.connect(self._exportar_pdf_global)
         bg_lay.addWidget(self.lbl_global_info, 1)
+        bg_lay.addWidget(btn_seneca_web_global)
+        bg_lay.addWidget(btn_seneca_global)
         bg_lay.addWidget(btn_pdf_global)
         f_lay.addWidget(self.bar_global)
 
@@ -598,6 +607,63 @@ class EvaluacionView(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             return cmb.currentData()
         return None
+
+    def _abrir_asistente_seneca_global(self):
+        alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
+        if not alumnos:
+            QMessageBox.information(self, "Sin alumnado", "No hay alumnado en el grupo seleccionado para volcar notas.")
+            return
+        criterios = self.db.get_criterios_filtrados(self.area_seleccionada, self.grupo_seleccionado)
+        if not criterios:
+            QMessageBox.information(self, "Sin criterios", "No hay criterios disponibles para el área seleccionada.")
+            return
+        notas = self.db.get_todas_notas_directo()
+        filas = self.db.calcular_filas_globales(alumnos, criterios, notas)
+        curso_num = csv_parser.extraer_curso_numero(self.grupo_seleccionado)
+        acts_globales, notas_globales = seneca_assistant.preparar_datos_asistente_global(
+            area=self.area_seleccionada,
+            curso=curso_num,
+            grupo=self.grupo_seleccionado,
+            criterios=criterios,
+            filas_globales=filas,
+        )
+        todos_criterios = self.db.get_todos_criterios()
+        dlg = SenecaAssistantDialog(
+            unidad_sda="GLOBAL",
+            area=self.area_seleccionada,
+            grupo=self.grupo_seleccionado,
+            alumnos=alumnos,
+            actividades=acts_globales,
+            criterios_catalogo=todos_criterios,
+            notas=notas_globales,
+            on_toast=self.on_toast,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _exportar_seneca_global(self):
+        alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
+        if not alumnos:
+            QMessageBox.information(self, "Sin alumnado", "No hay alumnado en el grupo seleccionado para exportar.")
+            return
+        criterios = self.db.get_criterios_filtrados(self.area_seleccionada, self.grupo_seleccionado)
+        if not criterios:
+            QMessageBox.information(self, "Sin criterios", "No hay criterios disponibles para el área seleccionada.")
+            return
+        notas = self.db.get_todas_notas_directo()
+        filas = self.db.calcular_filas_globales(alumnos, criterios, notas)
+        tsv_str, _ = exporters.construir_datos_seneca_global(criterios, filas)
+        QGuiApplication.clipboard().setText(tsv_str)
+
+        sugerido = exporters.nombre_sugerido_seneca_global_csv(self.area_seleccionada, self.grupo_seleccionado)
+        ruta, _ = QFileDialog.getSaveFileName(
+            self, "Guardar CSV Global para Séneca / LibreOffice", str(Path.home() / sugerido), "Archivos CSV (*.csv)"
+        )
+        if ruta:
+            exporters.exportar_seneca_global_csv(ruta, criterios, filas)
+            self.on_toast("Registro Global copiado al portapapeles y CSV guardado para Séneca")
+        else:
+            self.on_toast("Registro Global tabulado copiado al portapapeles para pegar en Séneca / Calc")
 
     def _exportar_pdf_global(self):
         alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)

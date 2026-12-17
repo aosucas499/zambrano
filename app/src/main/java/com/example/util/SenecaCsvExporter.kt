@@ -7,10 +7,12 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
+import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 object SenecaCsvExporter {
 
@@ -102,6 +104,105 @@ object SenecaCsvExporter {
             val file = File(cacheDir, nombreArchivoLimpio)
             FileOutputStream(file).use { fos ->
                 fos.write(sbCsv.toString().toByteArray(StandardCharsets.UTF_8))
+            }
+
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.provider",
+                file
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    private fun csvEscapar(valor: String): String = "\"" + valor.replace("\"", "\"\"") + "\""
+
+    /**
+     * Construye (texto_tabulado_portapapeles, contenido_csv_con_bom) para el Registro Global
+     * incluyendo Media Global y todos los criterios con su código y descripción.
+     */
+    fun construirDatosSenecaGlobal(
+        criterios: List<CriterioEvaluacion>,
+        filas: List<EvaluacionPdfExporter.FilaAlumnoGlobal>
+    ): Pair<String, String> {
+        val filasOrdenadas = filas.sortedWith(
+            compareBy<EvaluacionPdfExporter.FilaAlumnoGlobal> { it.alumno.primerApellido.lowercase() }
+                .thenBy { it.alumno.segundoApellido.lowercase() }
+                .thenBy { it.alumno.nombre.lowercase() }
+        )
+
+        val cabeceras = mutableListOf("Apellidos, Nombre", "Media Global")
+        criterios.forEach { c ->
+            val descLimpia = c.descripcion.replace(Regex("[\\r\\n\\t]+"), " ").trim()
+            val header = if (descLimpia.isNotBlank()) "${c.codigo} - $descLimpia" else c.codigo
+            cabeceras.add(header)
+        }
+
+        val sbTab = StringBuilder()
+        sbTab.append(cabeceras.joinToString("\t") { it.replace("\t", " ") }).append("\n")
+
+        val sbCsv = StringBuilder()
+        sbCsv.append("\uFEFF")
+        sbCsv.append(cabeceras.joinToString(";") { csvEscapar(it) }).append("\n")
+
+        filasOrdenadas.forEach { f ->
+            val al = f.alumno
+            val nombreSeneca = when {
+                al.primerApellido.isNotBlank() -> {
+                    val apellidos = if (al.segundoApellido.isNotBlank()) "${al.primerApellido} ${al.segundoApellido}" else al.primerApellido
+                    "$apellidos, ${al.nombre}".trim()
+                }
+                else -> al.nombreCompleto
+            }
+            val mediaTxt = f.mediaGlobal?.let { String.format(Locale.US, "%.2f", it).replace('.', ',') } ?: "—"
+
+            val filaTab = mutableListOf(nombreSeneca, mediaTxt)
+            val filaCsv = mutableListOf(csvEscapar(nombreSeneca), csvEscapar(mediaTxt))
+
+            criterios.forEach { c ->
+                val nota = f.mediasCriterios[c.codigo]
+                val notaTxt = nota?.let { String.format(Locale.US, "%.1f", it).replace('.', ',') } ?: "—"
+                filaTab.add(notaTxt)
+                filaCsv.add(csvEscapar(notaTxt))
+            }
+
+            sbTab.append(filaTab.joinToString("\t")).append("\n")
+            sbCsv.append(filaCsv.joinToString(";")).append("\n")
+        }
+
+        return sbTab.toString() to sbCsv.toString()
+    }
+
+    fun exportarGlobalParaSeneca(
+        context: Context,
+        area: String,
+        curso: String,
+        grupo: String,
+        criterios: List<CriterioEvaluacion>,
+        filas: List<EvaluacionPdfExporter.FilaAlumnoGlobal>
+    ): Uri? {
+        val (tsvStr, csvStr) = construirDatosSenecaGlobal(criterios, filas)
+
+        try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newPlainText("Séneca_Global_$area", tsvStr)
+            clipboard.setPrimaryClip(clip)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+
+        return try {
+            val cacheDir = File(context.cacheDir, "exportaciones_seneca")
+            if (!cacheDir.exists()) cacheDir.mkdirs()
+
+            val cleanArea = area.replace(Regex("[^a-zA-Z0-9]"), "_")
+            val cleanGrupo = grupo.replace(Regex("[^a-zA-Z0-9]"), "_")
+            val nombreArchivo = "Seneca_Global_${cleanArea}_${cleanGrupo}.csv"
+            val file = File(cacheDir, nombreArchivo)
+            FileOutputStream(file).use { fos ->
+                fos.write(csvStr.toByteArray(StandardCharsets.UTF_8))
             }
 
             FileProvider.getUriForFile(

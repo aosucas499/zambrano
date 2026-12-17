@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,6 +99,8 @@ fun SeccionEvaluacion(
     onExportarSeneca: () -> Unit,
     onImportarNotasCsv: (Uri, ActividadEvaluacion) -> Unit,
     onAbrirAsistenteSeneca: () -> Unit,
+    onExportarSenecaGlobal: () -> Unit,
+    onAbrirAsistenteSenecaGlobal: () -> Unit,
     onExportarPdfGlobal: () -> Unit,
     onAbrirGestionActividades: () -> Unit,
     onIrAImportarArchivos: () -> Unit,
@@ -299,19 +302,20 @@ fun SeccionEvaluacion(
 
                 // Barra de Acciones Dedicada
                 if (modo == "GLOBAL") {
-                    Surface(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
                                 Text(
                                     text = "Registro Global de Criterios y Medias",
                                     style = MaterialTheme.typography.labelLarge,
@@ -324,17 +328,50 @@ fun SeccionEvaluacion(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onAbrirAsistenteSenecaGlobal,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_asistente_seneca_web_global")
+                            ) {
+                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Volcar en Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
                             Button(
                                 onClick = onExportarPdfGlobal,
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("btn_informe_global_pdf")
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_informe_global_pdf")
                             ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Informe PDF", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text("Informe PDF", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onExportarSenecaGlobal,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_exportar_seneca_global")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copiar Séneca / Exportar CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 } else {
@@ -386,7 +423,7 @@ fun SeccionEvaluacion(
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Exportar CSV Séneca", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Copiar Séneca / Exportar CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
                             OutlinedButton(

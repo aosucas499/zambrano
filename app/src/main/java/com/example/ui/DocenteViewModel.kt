@@ -77,6 +77,7 @@ data class DocenteUiState(
     val mostrarDialogoNuevaActividad: Boolean = false,
     val mostrarGestionActividadesDialog: Boolean = false,
     val mostrarAsistenteSenecaWeb: Boolean = false,
+    val asistenteSenecaModoGlobal: Boolean = false,
     val actividadParaCalificar: ActividadEvaluacion? = null,
     val alumnoParaCalificar: Alumno? = null,
     val asignacionesUnidadesAreas: Map<String, Set<String>> = emptyMap(),
@@ -1100,12 +1101,18 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value = _uiState.value.copy(mostrarGestionActividadesDialog = false)
     }
 
-    fun abrirAsistenteSenecaWeb() {
-        _uiState.value = _uiState.value.copy(mostrarAsistenteSenecaWeb = true)
+    fun abrirAsistenteSenecaWeb(modoGlobal: Boolean = false) {
+        _uiState.value = _uiState.value.copy(
+            mostrarAsistenteSenecaWeb = true,
+            asistenteSenecaModoGlobal = modoGlobal
+        )
     }
 
     fun cerrarAsistenteSenecaWeb() {
-        _uiState.value = _uiState.value.copy(mostrarAsistenteSenecaWeb = false)
+        _uiState.value = _uiState.value.copy(
+            mostrarAsistenteSenecaWeb = false,
+            asistenteSenecaModoGlobal = false
+        )
     }
 
     fun mostrarMensaje(mensaje: String) {
@@ -1171,6 +1178,45 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun exportarGlobalSeneca(context: Context) {
+        val state = _uiState.value
+        val criterios = criteriosEvaluacionFiltrados.value
+        val alumnos = alumnosEvaluacion.value
+        val todasLasNotas = notasClaseActual.value
+
+        if (alumnos.isEmpty() || criterios.isEmpty()) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "No hay alumnado o criterios en el grupo seleccionado para exportar"
+            )
+            return
+        }
+
+        val filas = EvaluacionPdfExporter.calcularFilasGlobales(alumnos, criterios, todasLasNotas)
+        val uri = SenecaCsvExporter.exportarGlobalParaSeneca(
+            context = context,
+            area = state.evaluacionAreaSeleccionada,
+            curso = CsvParser.extraerCursoNumero(state.evaluacionCursoSeleccionado),
+            grupo = state.evaluacionCursoSeleccionado,
+            criterios = criterios,
+            filas = filas
+        )
+        if (uri != null) {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "¡Registro Global copiado al portapapeles para Séneca y archivo CSV generado!"
+            )
+            ShareUtils.compartirArchivo(
+                context,
+                uri,
+                "text/csv",
+                "Séneca_Global_${state.evaluacionAreaSeleccionada}"
+            )
+        } else {
+            _uiState.value = _uiState.value.copy(
+                snackbarMensaje = "Error al exportar tabla CSV del Registro Global"
+            )
+        }
+    }
+
     fun exportarPdfGlobal(context: Context) {
         val state = _uiState.value
         val criterios = criteriosEvaluacionFiltrados.value
@@ -1182,25 +1228,7 @@ class DocenteViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        val filas = alumnos.map { al ->
-            val mediasPorCrit = mutableMapOf<String, Double>()
-            criterios.forEach { c ->
-                val notasHist = todasLasNotas.filter { n ->
-                    n.alumnoNombre.equals(al.nombreCompleto, ignoreCase = true) && n.criterioCodigo == c.codigo && n.valor != null
-                }
-                if (notasHist.isNotEmpty()) {
-                    val mediaC = notasHist.mapNotNull { it.valor }.average()
-                    mediasPorCrit[c.codigo] = mediaC
-                }
-            }
-            val mediaGlobal = if (mediasPorCrit.isNotEmpty()) mediasPorCrit.values.average() else null
-
-            EvaluacionPdfExporter.FilaAlumnoGlobal(
-                alumno = al,
-                mediasCriterios = mediasPorCrit,
-                mediaGlobal = mediaGlobal
-            )
-        }
+        val filas = EvaluacionPdfExporter.calcularFilasGlobales(alumnos, criterios, todasLasNotas)
 
         val uri = EvaluacionPdfExporter.generarPdfGlobal(
             context = context,
