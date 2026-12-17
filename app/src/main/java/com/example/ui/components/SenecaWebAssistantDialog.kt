@@ -303,7 +303,8 @@ fun SenecaWebAssistantDialog(
                                 modoPantalla = parsedRes.modoPantalla,
                                 columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
                                 alumnosEnTabla = parsedRes.filasTablaDetectadas,
-                                alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha
+                                alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                                puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
                             )
                         }
                     }
@@ -336,7 +337,8 @@ fun SenecaWebAssistantDialog(
                         modoPantalla = diag.modoPantalla,
                         columnas = diag.columnasDetectadas.ifEmpty { columnasDetectadas },
                         alumnosEnTabla = diag.rowsMatchedStudents,
-                        alumnoDetectadoEnFicha = diag.alumnoDetectadoEnFicha
+                        alumnoDetectadoEnFicha = diag.alumnoDetectadoEnFicha,
+                        puedeAvanzarEnFicha = diag.puedeAvanzarEnFicha
                     )
                 }
                 mostrarDiagnosticoDialog = true
@@ -1222,6 +1224,7 @@ fun SenecaWebAssistantDialog(
                                                     alumnoGuiaIdx = safeIdx + 1
                                                 }
                                                 onMensaje("Abriendo ficha de ${filaGuia.nombreSeneca}")
+                                                wv.postDelayed({ latestEscanearColumnas() }, 700L)
                                             } else {
                                                 val err = json.optString("mensajeError", "Selecciona arriba la columna exacta.")
                                                 resultadoVolcado = SenecaVolcadoResultado(
@@ -1237,10 +1240,104 @@ fun SenecaWebAssistantDialog(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("btn_abrir_alumno_seneca")
                             ) {
                                 Text("Abrir", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (modoActual == SenecaWebAssistantHelper.MODO_FICHA_ALUMNO) {
+                    val alumnoFicha = escaneoPantalla?.alumnoDetectadoEnFicha ?: resultadoVolcado?.alumnoDetectadoEnFicha
+                    val puedeAvanzar = escaneoPantalla?.puedeAvanzarEnFicha
+                        ?: resultadoVolcado?.puedeAvanzarEnFicha
+                        ?: false
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Ficha abierta: ${alumnoFicha ?: "Alumno actual"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (puedeAvanzar) {
+                                        "Avanza al siguiente alumno en la ficha y vuelca su nota"
+                                    } else {
+                                        "No hay botón '>' activo para avanzar al siguiente"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    val act = actividadActual ?: return@Button
+                                    val wv = webViewRef ?: return@Button
+                                    resultadoVolcado = null
+                                    val jsNext = SenecaWebAssistantHelper.generarScriptSiguienteYVolcar(
+                                        filas = filasVolcado,
+                                        actividadNombre = act.nombre,
+                                        criterioSeleccionado = criterioSeleccionado,
+                                        criteriosActividad = criteriosActividad,
+                                        columnaIndice = columnaIndice,
+                                        mostrarToastEnPagina = false
+                                    )
+                                    wv.evaluateJavascript(jsNext) { raw ->
+                                        val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                                        if (jobState != null && !jobState.done) {
+                                            progresoVolcadoTexto = jobState.progressText
+                                            jobVolcadoActivo = true
+                                        } else {
+                                            jobVolcadoActivo = false
+                                            progresoVolcadoTexto = ""
+                                            val parsedRes = jobState?.result
+                                                ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                                            resultadoVolcado = parsedRes
+                                            if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
+                                                escaneoPantalla = SenecaEscaneoPantalla(
+                                                    modoPantalla = parsedRes.modoPantalla,
+                                                    columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
+                                                    alumnosEnTabla = parsedRes.filasTablaDetectadas,
+                                                    alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                                                    puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = puedeAvanzar && actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_siguiente_modal_seneca")
+                            ) {
+                                Text(
+                                    text = "Siguiente y volcar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -1282,7 +1379,11 @@ fun SenecaWebAssistantDialog(
                             val textoRes = when {
                                 res.mensajeError != null -> res.mensajeError
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_FICHA_ALUMNO && res.ok ->
-                                    "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa Guardar en Séneca y vuelve para el siguiente."
+                                    if (res.puedeAvanzarEnFicha) {
+                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa 'Siguiente y volcar' o Guardar en Séneca."
+                                    } else {
+                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa Guardar en Séneca y vuelve para el siguiente."
+                                    }
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_NAVEGACION_ALUMNO ->
                                     "Esta tabla abre la ficha del alumno al pulsar. Elige columna arriba y usa 'Abrir', o entra en una ficha y pulsa Volcar."
                                 res.multiplesColumnas ->
@@ -1360,7 +1461,8 @@ fun SenecaWebAssistantDialog(
                                             modoPantalla = parsedRes.modoPantalla,
                                             columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
                                             alumnosEnTabla = parsedRes.filasTablaDetectadas,
-                                            alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha
+                                            alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                                            puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
                                         )
                                     }
                                 }

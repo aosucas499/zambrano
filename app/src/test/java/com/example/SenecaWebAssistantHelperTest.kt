@@ -192,12 +192,55 @@ class SenecaWebAssistantHelperTest {
         assertEquals("NAVEGACION", scan.columnas[0].tipo)
 
         val rawFicha = """
-            "{\"done\":true,\"processed\":1,\"total\":1,\"rellenados\":1,\"progressText\":\"Completado\",\"result\":{\"ok\":true,\"totalConNota\":1,\"rellenados\":1,\"sinNotaLocal\":0,\"noEncontrados\":[],\"multiplesColumnas\":false,\"maxColumnasDetectadas\":1,\"filasTablaDetectadas\":1,\"celdasActivadas\":0,\"modoPantalla\":\"FICHA_ALUMNO\",\"alumnoDetectadoEnFicha\":\"García López, Lucía\",\"notaEnFicha\":\"8,5\"}}"
+            "{\"done\":true,\"processed\":1,\"total\":1,\"rellenados\":1,\"progressText\":\"Completado\",\"result\":{\"ok\":true,\"totalConNota\":1,\"rellenados\":1,\"sinNotaLocal\":0,\"noEncontrados\":[],\"multiplesColumnas\":false,\"maxColumnasDetectadas\":1,\"filasTablaDetectadas\":1,\"celdasActivadas\":0,\"modoPantalla\":\"FICHA_ALUMNO\",\"alumnoDetectadoEnFicha\":\"García López, Lucía\",\"notaEnFicha\":\"8,5\",\"puedeAvanzarEnFicha\":true}}"
         """.trimIndent()
         val fichaRes = SenecaWebAssistantHelper.parsearResultadoVolcado(rawFicha)
         assertTrue(fichaRes.ok)
         assertEquals(SenecaWebAssistantHelper.MODO_FICHA_ALUMNO, fichaRes.modoPantalla)
         assertEquals("García López, Lucía", fichaRes.alumnoDetectadoEnFicha)
         assertEquals("8,5", fichaRes.notaEnFicha)
+        assertTrue(fichaRes.puedeAvanzarEnFicha)
+    }
+
+    @Test
+    fun modalSiguienteYVolcarYDiagnosticoConModalSuperpuesto() {
+        val filas = SenecaWebAssistantHelper.construirFilasVolcado(
+            alumnos = alumnos,
+            actividad = actividad,
+            criteriosActividad = listOf("1.1.a", "2.1.a"),
+            notas = notas,
+            formato = FormatoNotaSeneca.COMA
+        )
+
+        val scriptNext = SenecaWebAssistantHelper.generarScriptSiguienteYVolcar(
+            filas = filas,
+            actividadNombre = "Hablar 1",
+            criterioSeleccionado = "1.1.a",
+            criteriosActividad = listOf("1.1.a", "2.1.a"),
+            columnaIndice = 0,
+            mostrarToastEnPagina = false
+        )
+        assertTrue(scriptNext.contains("NEXT_AND_FILL_MODAL"))
+        assertTrue(scriptNext.contains("startSiguienteYVolcarJob"))
+        assertTrue(scriptNext.contains("findActiveStudentModal"))
+        assertTrue(scriptNext.contains("findModalNextButton"))
+
+        val rawScanModal = """
+            "{\"modoPantalla\":\"FICHA_ALUMNO\",\"alumnosEnTabla\":1,\"alumnoDetectadoEnFicha\":\"García López, Lucía\",\"puedeAvanzarEnFicha\":true,\"columnas\":[]}"
+        """.trimIndent()
+        val scanModal = SenecaWebAssistantHelper.parsearEscaneoPantalla(rawScanModal)
+        assertNotNull(scanModal)
+        assertEquals(SenecaWebAssistantHelper.MODO_FICHA_ALUMNO, scanModal!!.modoPantalla)
+        assertEquals("García López, Lucía", scanModal.alumnoDetectadoEnFicha)
+        assertTrue(scanModal.puedeAvanzarEnFicha)
+
+        val rawDiagModal = """
+            "{\"ok\":true,\"url\":\"https://seneca.juntadeandalucia.es\",\"docsCount\":1,\"blockedFrames\":0,\"tablesCount\":1,\"rowsMatchedStudents\":1,\"openInputsCount\":1,\"clickableCellsCount\":0,\"modoPantalla\":\"FICHA_ALUMNO\",\"alumnoDetectadoEnFicha\":\"García López, Lucía\",\"puedeAvanzarEnFicha\":false,\"columnasDetectadas\":[],\"headersSample\":[],\"unmatchedSample\":[],\"summaryText\":\"Modal/ficha individual detectado\"}"
+        """.trimIndent()
+        val diagModal = SenecaWebAssistantHelper.parsearDiagnostico(rawDiagModal)
+        assertTrue(diagModal.ok)
+        assertEquals(SenecaWebAssistantHelper.MODO_FICHA_ALUMNO, diagModal.modoPantalla)
+        assertEquals("García López, Lucía", diagModal.alumnoDetectadoEnFicha)
+        assertFalse(diagModal.puedeAvanzarEnFicha)
     }
 }

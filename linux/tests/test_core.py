@@ -1012,12 +1012,72 @@ class CoreTests(unittest.TestCase):
             "modoPantalla": seneca_assistant.MODO_FICHA_ALUMNO,
             "alumnoDetectadoEnFicha": al.nombre_seneca,
             "notaEnFicha": "9,0",
+            "puedeAvanzarEnFicha": True,
         })
         res_ficha = seneca_assistant.parsear_resultado_volcado(raw_ficha)
         self.assertTrue(res_ficha.ok)
         self.assertEqual(res_ficha.modo_pantalla, seneca_assistant.MODO_FICHA_ALUMNO)
         self.assertEqual(res_ficha.alumno_detectado_en_ficha, al.nombre_seneca)
         self.assertEqual(res_ficha.nota_en_ficha, "9,0")
+        self.assertTrue(res_ficha.puede_avanzar_en_ficha)
+
+    def test_seneca_modal_superpuesto_y_siguiente_alumno(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1 = criterios[0].codigo
+        act = ActividadEvaluacion(
+            nombre="Hablar 1",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1], alumnos)
+        for idx, al in enumerate(alumnos[:2]):
+            self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: 8.0 + idx})
+        filas = seneca_assistant.construir_filas_volcado(
+            alumnos, act, [cod1], self.db.get_todas_notas_directo(), FormatoNotaSeneca.COMA
+        )
+
+        js_next = seneca_assistant.generar_script_siguiente_y_volcar(
+            filas=filas,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=cod1,
+            criterios_actividad=[cod1],
+            columna_indice=0,
+            mostrar_toast_en_pagina=False,
+        )
+        self.assertIn("NEXT_AND_FILL_MODAL", js_next)
+        self.assertIn("startSiguienteYVolcarJob", js_next)
+        self.assertIn("findActiveStudentModal", js_next)
+        self.assertIn("findModalNextButton", js_next)
+
+        scan_modal = seneca_assistant.parsear_escaneo_pantalla(json.dumps({
+            "modoPantalla": seneca_assistant.MODO_FICHA_ALUMNO,
+            "alumnosEnTabla": 1,
+            "alumnoDetectadoEnFicha": alumnos[0].nombre_seneca,
+            "puedeAvanzarEnFicha": True,
+            "columnas": [],
+        }))
+        self.assertIsNotNone(scan_modal)
+        assert scan_modal is not None
+        self.assertEqual(scan_modal.modo_pantalla, seneca_assistant.MODO_FICHA_ALUMNO)
+        self.assertTrue(scan_modal.puede_avanzar_en_ficha)
+
+        diag_modal = seneca_assistant.parsear_diagnostico(json.dumps({
+            "ok": True,
+            "modoPantalla": seneca_assistant.MODO_FICHA_ALUMNO,
+            "alumnoDetectadoEnFicha": alumnos[0].nombre_seneca,
+            "puedeAvanzarEnFicha": False,
+            "rowsMatchedStudents": 1,
+            "openInputsCount": 1,
+            "summaryText": "Modal detectado",
+        }))
+        self.assertTrue(diag_modal.ok)
+        self.assertEqual(diag_modal.modo_pantalla, seneca_assistant.MODO_FICHA_ALUMNO)
+        self.assertFalse(diag_modal.puede_avanzar_en_ficha)
 
 
 if __name__ == "__main__":

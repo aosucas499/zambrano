@@ -5,6 +5,8 @@ let currentPayload = null;
 let currentMeta = null;
 let detectedColumns = [];
 let detectedMode = "NO_DETECTADO";
+let detectedStudentInFicha = null;
+let hasNextInModal = false;
 let guiaIdx = 0;
 
 const badgeEstado = document.getElementById("badgeEstado");
@@ -17,6 +19,9 @@ const navGuideText = document.getElementById("navGuideText");
 const btnPrevAlumno = document.getElementById("btnPrevAlumno");
 const btnNextAlumno = document.getElementById("btnNextAlumno");
 const btnAbrirAlumno = document.getElementById("btnAbrirAlumno");
+const fichaModalBar = document.getElementById("fichaModalBar");
+const fichaModalText = document.getElementById("fichaModalText");
+const btnSiguienteModal = document.getElementById("btnSiguienteModal");
 const btnVolcar = document.getElementById("btnVolcar");
 const btnDiagnostico = document.getElementById("btnDiagnostico");
 const btnRefrescar = document.getElementById("btnRefrescar");
@@ -104,6 +109,19 @@ function populateColumnSelect(cols) {
 
 function updateNavGuide() {
   const conNota = getAlumnosConNota();
+  if (detectedMode === "FICHA_ALUMNO") {
+    navGuide.className = "nav-guide";
+    fichaModalText.innerHTML =
+      `<strong>Ficha abierta:</strong> ${escapeHtml(detectedStudentInFicha || "Alumno actual")}`;
+    btnSiguienteModal.disabled = !hasNextInModal;
+    btnSiguienteModal.title = hasNextInModal
+      ? "Pulsa > en la ficha y rellena la nota del siguiente alumno"
+      : "No hay botón siguiente (>) activo en esta ficha";
+    fichaModalBar.className = "nav-guide visible";
+    return;
+  }
+
+  fichaModalBar.className = "nav-guide";
   if (detectedMode !== "NAVEGACION_POR_ALUMNO" || conNota.length === 0) {
     navGuide.className = "nav-guide";
     return;
@@ -133,12 +151,16 @@ async function escanearColumnasPestana() {
     });
     const scans = (injected || []).map((r) => r && r.result).filter(Boolean);
     if (scans.length === 0) return;
+    const modeRank = (m) => (m === "FICHA_ALUMNO" ? 3 : (m === "NAVEGACION_POR_ALUMNO" ? 2 : (m === "MULTI_ALUMNO" ? 1 : 0)));
     scans.sort((a, b) =>
+      (modeRank(b.modoPantalla) - modeRank(a.modoPantalla)) ||
       ((b.columnas ? b.columnas.length : 0) - (a.columnas ? a.columnas.length : 0)) ||
       ((b.alumnosEnTabla || 0) - (a.alumnosEnTabla || 0))
     );
     const best = scans[0];
     detectedMode = best.modoPantalla || "NO_DETECTADO";
+    detectedStudentInFicha = best.alumnoDetectadoEnFicha || null;
+    hasNextInModal = Boolean(best.puedeAvanzarEnFicha);
     if (Array.isArray(best.columnas) && best.columnas.length > 0) {
       populateColumnSelect(best.columnas);
     }
@@ -155,6 +177,10 @@ async function cargarPayload() {
   btnDiagnostico.disabled = true;
   colRow.className = "col-row";
   navGuide.className = "nav-guide";
+  fichaModalBar.className = "nav-guide";
+  detectedMode = "NO_DETECTADO";
+  detectedStudentInFicha = null;
+  hasNextInModal = false;
 
   try {
     const resp = await fetch(BRIDGE_URL, { cache: "no-store" });
@@ -208,7 +234,7 @@ async function cargarPayload() {
 
 /**
  * Función autocontenida inyectada en cada frame de la pestaña activa de Séneca.
- * Soporta mode = "FILL", "SCAN_COLUMNS", "OPEN_STUDENT" y "DIAGNOSE".
+ * Soporta mode = "FILL", "SCAN_COLUMNS", "OPEN_STUDENT", "NEXT_AND_FILL_MODAL" y "DIAGNOSE".
  */
 function ejecutarAccionEnFrame(REQ) {
   try {
@@ -232,15 +258,52 @@ function ejecutarAccionEnFrame(REQ) {
     }
     function isVisible(el) {
       if (!el || el.nodeType !== 1) return false;
+      if (el.hidden) return false;
       try {
+        if (el.style && (el.style.display === "none" || el.style.visibility === "hidden")) return false;
         var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
-        var cs = win.getComputedStyle(el);
+        var cs = win.getComputedStyle ? win.getComputedStyle(el) : null;
         if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
         if (el.offsetWidth === 0 && el.offsetHeight === 0 && (!el.getClientRects || el.getClientRects().length === 0)) {
           return false;
         }
       } catch (e) {}
       return true;
+    }
+    function getVisibleActiveText(rootEl) {
+      if (!rootEl) return "";
+      var parts = [];
+      function walk(node) {
+        if (!node) return;
+        if (node.nodeType === 3) {
+          if (node.nodeValue) parts.push(node.nodeValue);
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        var tag = (node.tagName || "").toLowerCase();
+        if (tag === "script" || tag === "style" || tag === "datalist" || tag === "template") return;
+        if (!isVisible(node)) return;
+        if (tag === "select") {
+          var idx = node.selectedIndex;
+          if (idx >= 0 && node.options && node.options[idx]) {
+            parts.push(node.options[idx].text || node.options[idx].label || "");
+          }
+          return;
+        }
+        if (tag === "input" || tag === "textarea") {
+          var tp = (node.getAttribute("type") || "text").toLowerCase();
+          if (["hidden", "checkbox", "radio", "button", "submit", "reset", "image", "file", "password"].indexOf(tp) === -1) {
+            if (node.value) parts.push(String(node.value));
+          }
+          return;
+        }
+        var ch = node.childNodes || [];
+        for (var i = 0; i < ch.length; i++) {
+          walk(ch[i]);
+        }
+      }
+      walk(rootEl);
+      return cleanRawLabel(parts.join(" "));
     }
     function collectRoots() {
       var roots = [];
@@ -338,6 +401,268 @@ function ejecutarAccionEnFrame(REQ) {
       }
       return false;
     }
+    function isStudentSelectorControl(el, alumnos) {
+      if (!el) return false;
+      var tag = (el.tagName || "").toLowerCase();
+      var meta = norm(
+        (el.getAttribute("aria-label") || "") + " " +
+        (el.getAttribute("placeholder") || "") + " " +
+        (el.getAttribute("title") || "") + " " +
+        (el.getAttribute("name") || "") + " " +
+        (el.getAttribute("id") || "") + " " +
+        (el.className || "")
+      );
+      if (meta.indexOf("alumn") !== -1 || meta.indexOf("estudiant") !== -1) return true;
+      var list = Array.isArray(alumnos) ? alumnos : [];
+      if (tag === "select") {
+        var opts = el.options || [];
+        var optMatches = 0;
+        for (var i = 0; i < opts.length; i++) {
+          var oRaw = String(opts[i].text || opts[i].label || "").trim();
+          var oNorm = norm(oRaw);
+          if (!oNorm) continue;
+          for (var a = 0; a < list.length; a++) {
+            if (matchStudentInText(oNorm, oRaw, list[a])) {
+              optMatches++;
+              break;
+            }
+          }
+          if (optMatches >= 2) return true;
+        }
+        if (optMatches >= 1 && opts.length >= 2) return true;
+      } else {
+        var valRaw = String(el.value !== undefined ? el.value : (el.textContent || "")).trim();
+        if (valRaw) {
+          var valNorm = norm(valRaw);
+          for (var b = 0; b < list.length; b++) {
+            if (matchStudentInText(valNorm, valRaw, list[b])) return true;
+          }
+        }
+        var combo = el.closest ? el.closest('[role="combobox"], .p-dropdown, .ui-selectonemenu') : null;
+        if (combo) {
+          var lbl = combo.querySelector(".p-dropdown-label, .ui-selectonemenu-label, .select2-selection__rendered");
+          var lRaw = lbl ? getVisibleActiveText(lbl) : "";
+          if (lRaw) {
+            var lNorm = norm(lRaw);
+            for (var c = 0; c < list.length; c++) {
+              if (matchStudentInText(lNorm, lRaw, list[c])) return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+    function extractActiveStudentFromScope(scopeEl, alumnos) {
+      if (!scopeEl || !Array.isArray(alumnos) || alumnos.length === 0) {
+        return { student: null, selectorEl: null };
+      }
+      if (scopeEl.querySelectorAll) {
+        var selects = scopeEl.querySelectorAll("select");
+        for (var s = 0; s < selects.length; s++) {
+          var sel = selects[s];
+          if (!isVisible(sel) || !isStudentSelectorControl(sel, alumnos)) continue;
+          var idx = sel.selectedIndex;
+          var opt = (idx >= 0 && sel.options && sel.options[idx]) ? sel.options[idx] : null;
+          var optRaw = opt ? cleanRawLabel(opt.text || opt.label || "") : "";
+          var optNorm = norm(optRaw);
+          for (var a = 0; a < alumnos.length; a++) {
+            if (matchStudentInText(optNorm, optRaw, alumnos[a])) {
+              return { student: alumnos[a], selectorEl: sel };
+            }
+          }
+        }
+        var comboSel = scopeEl.querySelectorAll('[role="combobox"], .p-dropdown-label, .ui-selectonemenu-label, .select2-selection__rendered, .ng-value-label, input');
+        for (var c = 0; c < comboSel.length; c++) {
+          var ce = comboSel[c];
+          if (!isVisible(ce) || isSearchOrFilterControl(ce)) continue;
+          var cRaw = cleanRawLabel(ce.value !== undefined && String(ce.tagName || "").toLowerCase() === "input" ? ce.value : getVisibleActiveText(ce));
+          if (!cRaw) continue;
+          var cNorm = norm(cRaw);
+          var comboMatched = [];
+          for (var a2 = 0; a2 < alumnos.length; a2++) {
+            if (matchStudentInText(cNorm, cRaw, alumnos[a2])) {
+              comboMatched.push(alumnos[a2]);
+            }
+          }
+          if (comboMatched.length === 1) {
+            return { student: comboMatched[0], selectorEl: ce };
+          }
+        }
+      }
+      var activeRaw = getVisibleActiveText(scopeEl);
+      var activeNorm = norm(activeRaw);
+      var matched = [];
+      for (var a3 = 0; a3 < alumnos.length; a3++) {
+        if (matchStudentInText(activeNorm, activeRaw, alumnos[a3])) {
+          matched.push(alumnos[a3]);
+          if (matched.length > 1) return { student: null, selectorEl: null };
+        }
+      }
+      return matched.length === 1 ? { student: matched[0], selectorEl: null } : { student: null, selectorEl: null };
+    }
+    function isDisabledControlButton(btn) {
+      if (!btn) return true;
+      if (btn.disabled) return true;
+      if (String(btn.getAttribute("aria-disabled") || "").toLowerCase() === "true") return true;
+      var cls = String(btn.className || "");
+      if (/\b(disabled|p-disabled|ui-state-disabled|is-disabled)\b/i.test(cls)) return true;
+      return false;
+    }
+    function collectButtonIconMeta(btn) {
+      var chunks = [String(btn.className || "")];
+      try {
+        var icons = btn.querySelectorAll("i, span, svg, img");
+        for (var i = 0; i < icons.length; i++) {
+          if (icons[i].className && typeof icons[i].className === "string") chunks.push(icons[i].className);
+          else if (icons[i].getAttribute && icons[i].getAttribute("class")) chunks.push(icons[i].getAttribute("class"));
+          if (icons[i].getAttribute) {
+            chunks.push(icons[i].getAttribute("alt") || "");
+            chunks.push(icons[i].getAttribute("aria-label") || "");
+            chunks.push(icons[i].getAttribute("data-icon") || "");
+          }
+        }
+      } catch (e) {}
+      return chunks.join(" ");
+    }
+    function findModalNextButton(scopeEl, selectorEl) {
+      if (!scopeEl || !scopeEl.querySelectorAll) return null;
+      var rawBtns = scopeEl.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]');
+      var bestNear = null;
+      var bestAny = null;
+      var headerAncestors = [];
+      if (selectorEl) {
+        var cur = selectorEl.parentElement;
+        for (var d = 0; d < 4 && cur && cur !== scopeEl; d++) {
+          headerAncestors.push(cur);
+          cur = cur.parentElement;
+        }
+      }
+      for (var i = 0; i < rawBtns.length; i++) {
+        var btn = rawBtns[i];
+        if (!isVisible(btn) || isDisabledControlButton(btn)) continue;
+        var txt = cleanRawLabel(btn.innerText || btn.textContent || btn.value || "");
+        var meta = norm(
+          (btn.getAttribute("aria-label") || "") + " " +
+          (btn.getAttribute("title") || "") + " " +
+          (btn.getAttribute("id") || "") + " " +
+          (btn.getAttribute("name") || "")
+        );
+        if (/cerrar|close|borr|limpi|eraser|rubric|guard|save|acept|cancel|anterior|prev|atras|back|ultima|last/.test(meta)) continue;
+        var iconMeta = collectButtonIconMeta(btn);
+        var isNextTxt = (txt === ">" || txt === "\u203a" || txt === "\u25b6" || txt === "\u2192");
+        var isNextMeta = (meta.indexOf("siguiente") !== -1 || meta.indexOf("next") !== -1 || meta.indexOf("adelante") !== -1);
+        var isNextIcon = /chevron[-_]?right|angle[-_]?right|arrow[-_]?right|caret[-_]?right|navigate[-_]?next|arrow[-_]?forward|skip[-_]?next|step[-_]?forward/i.test(iconMeta) &&
+                         !/double|last|end/i.test(iconMeta);
+        if (!isNextTxt && !isNextMeta && !isNextIcon) continue;
+        var isNearSelector = false;
+        for (var h = 0; h < headerAncestors.length; h++) {
+          if (headerAncestors[h].contains(btn)) {
+            isNearSelector = true;
+            break;
+          }
+        }
+        if (isNearSelector) {
+          if (!bestNear) bestNear = btn;
+        } else if (!bestAny) {
+          bestAny = btn;
+        }
+      }
+      return bestNear || bestAny;
+    }
+    function countGradeControlsInScope(scopeEl, alumnos) {
+      var ctrls = getEditableControls(scopeEl);
+      var count = 0;
+      for (var i = 0; i < ctrls.length; i++) {
+        if (isSearchOrFilterControl(ctrls[i]) || isStudentSelectorControl(ctrls[i], alumnos)) continue;
+        count++;
+      }
+      return count;
+    }
+    function countDistinctStudentRowsInContainer(container, alumnos) {
+      if (!container || !container.querySelectorAll || !Array.isArray(alumnos) || alumnos.length === 0) return 0;
+      var rows = container.querySelectorAll('tr, [role="row"]');
+      var seenIds = [];
+      for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        if (row.querySelector("tr") || (row.closest && row.closest("thead"))) continue;
+        var rRaw = getRowText(row);
+        var rNorm = norm(rRaw);
+        if (!rNorm) continue;
+        for (var a = 0; a < alumnos.length; a++) {
+          if (seenIds.indexOf(a) === -1 && matchStudentInText(rNorm, rRaw, alumnos[a])) {
+            seenIds.push(a);
+            if (seenIds.length >= 2) return seenIds.length;
+            break;
+          }
+        }
+      }
+      return seenIds.length;
+    }
+    function findActiveStudentModal(roots, alumnos) {
+      if (!Array.isArray(alumnos) || alumnos.length === 0) return null;
+      var candidates = [];
+      var seen = [];
+      var dialogSelector = '[role="dialog"], [aria-modal="true"], .p-dialog, .ui-dialog, .modal.show, .modal, .modal-dialog, .cdk-overlay-pane, .mat-mdc-dialog-container, .swal2-popup';
+      for (var r = 0; r < roots.length; r++) {
+        var root = roots[r];
+        if (!root || !root.querySelectorAll) continue;
+        var els = root.querySelectorAll(dialogSelector);
+        for (var i = 0; i < els.length; i++) {
+          if (seen.indexOf(els[i]) === -1 && isVisible(els[i])) {
+            seen.push(els[i]);
+            candidates.push(els[i]);
+          }
+        }
+        var bodyEl = root.body || root;
+        if (bodyEl && bodyEl.children) {
+          var win = root.defaultView || window;
+          for (var b = 0; b < bodyEl.children.length; b++) {
+            var ch = bodyEl.children[b];
+            if (seen.indexOf(ch) !== -1 || !isVisible(ch)) continue;
+            try {
+              var cs = win.getComputedStyle ? win.getComputedStyle(ch) : null;
+              var pos = cs ? cs.position : (ch.style && ch.style.position);
+              var z = parseInt((cs && cs.zIndex) || (ch.style && ch.style.zIndex) || "0", 10) || 0;
+              if ((pos === "fixed" || pos === "absolute") && z >= 50) {
+                seen.push(ch);
+                candidates.push(ch);
+              }
+            } catch (e) {}
+          }
+        }
+      }
+      var valid = [];
+      for (var c = 0; c < candidates.length; c++) {
+        var cand = candidates[c];
+        if (countDistinctStudentRowsInContainer(cand, alumnos) >= 2) continue;
+        var extracted = extractActiveStudentFromScope(cand, alumnos);
+        if (!extracted.student) continue;
+        var gradeCnt = countGradeControlsInScope(cand, alumnos);
+        var nextBtn = findModalNextButton(cand, extracted.selectorEl);
+        var hasRadios = Boolean(cand.querySelector && cand.querySelector('input[type="radio"]'));
+        if (gradeCnt > 0 || nextBtn || hasRadios) {
+          valid.push({
+            modalEl: cand,
+            studentObj: extracted.student,
+            selectorEl: extracted.selectorEl,
+            nextBtn: nextBtn,
+            gradeCtrlCount: gradeCnt
+          });
+        }
+      }
+      if (valid.length === 0) return null;
+      for (var v = 0; v < valid.length; v++) {
+        var wrapsAnother = false;
+        for (var v2 = 0; v2 < valid.length; v2++) {
+          if (v !== v2 && valid[v].modalEl.contains(valid[v2].modalEl)) {
+            wrapsAnother = true;
+            break;
+          }
+        }
+        if (!wrapsAnother) return valid[v];
+      }
+      return valid[0];
+    }
     function getRowCells(row) {
       var raw = row.querySelectorAll('td, th, [role="gridcell"], [role="cell"]');
       var res = [];
@@ -418,15 +743,23 @@ function ejecutarAccionEnFrame(REQ) {
     }
     function headerMatchesCriterion(headerNorm, critCode) {
       var cn = norm(critCode);
-      if (!cn) return false;
+      if (!cn || !headerNorm) return false;
       if (headerNorm.indexOf(cn) !== -1) return true;
       var compactH = headerNorm.replace(/\s+/g, "");
       var compactC = cn.replace(/\s+/g, "");
       if (compactH.indexOf(compactC) !== -1) return true;
+      var strippedH = headerNorm.replace(/(^|\s)[a-z]{1,4}\s+(?=\d)/g, "$1").trim();
+      var strippedC = cn.replace(/(^|\s)[a-z]{1,4}\s+(?=\d)/g, "$1").trim();
+      if (strippedC.replace(/\s+/g, "").length >= 3) {
+        if (headerNorm.indexOf(strippedC) !== -1 || strippedH.indexOf(strippedC) !== -1) return true;
+        var compactSC = strippedC.replace(/\s+/g, "");
+        var compactSH = strippedH.replace(/\s+/g, "");
+        if (compactH.indexOf(compactSC) !== -1 || compactSH.indexOf(compactSC) !== -1) return true;
+      }
       var parts = cn.split(" ").filter(function (p) { return p.length > 0; });
-      if (parts.length >= 2) {
+      if (parts.length >= 3) {
         var tail = parts.slice(-2).join("");
-        if (compactH.indexOf(tail) !== -1) return true;
+        if (tail.length >= 3 && compactH.indexOf(tail) !== -1) return true;
       }
       return false;
     }
@@ -527,12 +860,34 @@ function ejecutarAccionEnFrame(REQ) {
       var link = cell.querySelector('a, [href], [role="link"]');
       if (link) return true;
       var oc = String(cell.getAttribute("onclick") || "");
-      if (/jsfcljs|PrimeFaces\.ab|Adf|location|submit|naveg|detalle|irA/i.test(oc)) return true;
+      if (/jsfcljs|PrimeFaces\.ab|Adf|location|submit|naveg|detalle|irA|modal|dialog|evalua|calific|nota/i.test(oc)) return true;
       var innerWithOc = cell.querySelector("[onclick]");
       if (innerWithOc) {
         var ioc = String(innerWithOc.getAttribute("onclick") || "");
-        if (/jsfcljs|PrimeFaces\.ab|Adf|location|submit|naveg|detalle|irA/i.test(ioc)) return true;
+        if (/jsfcljs|PrimeFaces\.ab|Adf|location|submit|naveg|detalle|irA|modal|dialog|evalua|calific|nota/i.test(ioc)) return true;
       }
+      var actionEls = cell.querySelectorAll('button, [role="button"], .btn, .p-button, .ui-button');
+      for (var i = 0; i < actionEls.length; i++) {
+        var btn = actionEls[i];
+        if (!isVisible(btn)) continue;
+        var bTxt = cleanRawLabel(btn.innerText || btn.textContent || "");
+        var bMeta = norm((btn.getAttribute("aria-label") || "") + " " + (btn.getAttribute("title") || ""));
+        var bCls = String(btn.className || "");
+        if (/elimin|borr/.test(bMeta)) continue;
+        if (
+          bTxt === "+" ||
+          /^[+\u270e\u270f]$/.test(bTxt) ||
+          /evalua|calific|anadir|agregar|editar|modificar|abrir|ficha|nota|detalle/.test(bMeta) ||
+          /plus|pencil|edit|pen|note|add/i.test(bCls) ||
+          btn.querySelector('i[class*="plus"], i[class*="pencil"], i[class*="edit"], i[class*="pen"], svg, .pi-plus, .pi-pencil, .fa-plus, .fa-pencil')
+        ) {
+          return true;
+        }
+      }
+      var directIcon = cell.querySelector('i[class*="plus"], i[class*="pencil"], i[class*="edit"], .pi-plus, .pi-pencil, .fa-plus, .fa-pencil');
+      if (directIcon && isVisible(directIcon)) return true;
+      var cellTxt = cleanRawLabel(cell.innerText || cell.textContent || "");
+      if (cellTxt === "+") return true;
       return false;
     }
     function isIgnorableActionOrOrdinalCell(cell, cellRaw, al) {
@@ -541,11 +896,11 @@ function ejecutarAccionEnFrame(REQ) {
       var ctrls = getEditableControls(cell);
       if (ctrls.length > 0) return false;
       if (/^\d{1,3}\.?$/.test(cellRaw.trim()) && parseInt(cellRaw.trim(), 10) > 10) return true;
-      if (cell.querySelector("img") && !nCell && !cell.querySelector(".p-cell-editor, .ui-cell-editor")) return true;
+      if (cell.querySelector("img") && !nCell && !cell.querySelector(".p-cell-editor, .ui-cell-editor") && !isExplicitNavigationCell(cell)) return true;
       var btns = cell.querySelectorAll("button, a");
       if (btns.length > 0 && !nCell && !cell.querySelector(".p-cell-editor, .ui-cell-editor")) {
         var lbl = norm((btns[0].getAttribute("aria-label") || "") + " " + (btns[0].getAttribute("title") || ""));
-        if (lbl.indexOf("elimin") !== -1 || lbl.indexOf("borr") !== -1 || lbl.indexOf("detalle") !== -1) return true;
+        if (lbl.indexOf("elimin") !== -1 || lbl.indexOf("borr") !== -1) return true;
       }
       return false;
     }
@@ -660,47 +1015,68 @@ function ejecutarAccionEnFrame(REQ) {
       return cols;
     }
     function findSingleStudentOnPage(roots, alumnos) {
-      if (!alumnos || alumnos.length === 0) return null;
-      var bodyTexts = [];
-      for (var r = 0; r < roots.length; r++) {
-        var rootEl = roots[r].body || roots[r];
-        var rawT = getRowText(rootEl);
-        if (rawT) bodyTexts.push({ raw: rawT, norm: norm(rawT) });
+      if (!alumnos || alumnos.length === 0) return { student: null, selectorEl: null };
+      for (var r0 = 0; r0 < roots.length; r0++) {
+        var resEx = extractActiveStudentFromScope(roots[r0].body || roots[r0], alumnos);
+        if (resEx.student) return resEx;
       }
-      var matched = [];
-      for (var a = 0; a < alumnos.length; a++) {
-        var al = alumnos[a];
-        for (var b = 0; b < bodyTexts.length; b++) {
-          if (matchStudentInText(bodyTexts[b].norm, bodyTexts[b].raw, al)) {
-            matched.push(al);
-            break;
-          }
-        }
-        if (matched.length > 1) return null;
-      }
-      return matched.length === 1 ? matched[0] : null;
+      return { student: null, selectorEl: null };
     }
-    function getControlContextText(ctrl) {
+    function getControlContextText(ctrl, stopRoot, selectorEl, alumnos) {
       var parts = [];
       var doc = ctrl.ownerDocument || document;
       if (ctrl.id) {
         try {
-          var lbl = doc.querySelector('label[for="' + ctrl.id + '"]');
-          if (lbl) parts.push(getRowText(lbl));
+          var lbl = doc.querySelector('label[for="' + String(ctrl.id).replace(/"/g, '\\"') + '"]');
+          if (lbl) parts.push(getVisibleActiveText(lbl));
         } catch (e) {}
       }
       parts.push(ctrl.getAttribute("aria-label") || "");
       parts.push(ctrl.getAttribute("placeholder") || "");
       parts.push(ctrl.getAttribute("title") || "");
       parts.push(ctrl.getAttribute("name") || "");
-      var box = ctrl.closest('tr, .form-group, .mat-mdc-form-field, .p-field, .ui-g, li, [role="row"], td');
-      if (box) parts.push(getRowText(box));
+      var bestBox = null;
+      var cur = ctrl.parentElement;
+      for (var depth = 0; depth < 5 && cur; depth++) {
+        if (cur.tagName === "BODY" || cur.tagName === "HTML") break;
+        if (selectorEl && cur.contains(selectorEl)) break;
+        var gradeCnt = countGradeControlsInScope(cur, alumnos);
+        if (gradeCnt <= 1) {
+          bestBox = cur;
+        } else {
+          break;
+        }
+        if (cur === stopRoot) break;
+        cur = cur.parentElement;
+      }
+      if (bestBox) {
+        parts.push(getVisibleActiveText(bestBox));
+      } else {
+        var fallbackBox = ctrl.closest('tr, .form-group, .mat-mdc-form-field, .p-field, .ui-g, li, [role="row"], td');
+        if (fallbackBox) parts.push(getVisibleActiveText(fallbackBox));
+      }
       return norm(parts.join(" "));
     }
     function scanSenecaScreen(cfgObj) {
       var collected = collectRoots();
-      var allRows = collectAllRows(collected.roots);
       var alumnos = Array.isArray(cfgObj.alumnos) ? cfgObj.alumnos : [];
+      var activeModal = findActiveStudentModal(collected.roots, alumnos);
+      if (activeModal) {
+        return {
+          modoPantalla: "FICHA_ALUMNO",
+          columnas: [],
+          alumnosEnTabla: 1,
+          alumnoDetectadoEnFicha: activeModal.studentObj.nombreSeneca,
+          puedeAvanzarEnFicha: Boolean(activeModal.nextBtn),
+          _collected: collected,
+          _allRows: [],
+          _singleStudentObj: activeModal.studentObj,
+          _activeModalEl: activeModal.modalEl,
+          _selectorEl: activeModal.selectorEl,
+          _nextBtn: activeModal.nextBtn
+        };
+      }
+      var allRows = collectAllRows(collected.roots);
       var matchedStudents = 0;
       var bestSampleCells = [];
       var anyOpenControls = 0;
@@ -725,14 +1101,14 @@ function ejecutarAccionEnFrame(REQ) {
         }
       }
       var columnas = buildDetectedColumnsList(bestSampleCells, cfgObj);
-      var singleStudent = matchedStudents <= 1 ? findSingleStudentOnPage(collected.roots, alumnos) : null;
+      var singleInfo = matchedStudents <= 1 ? findSingleStudentOnPage(collected.roots, alumnos) : null;
+      var singleStudent = singleInfo && singleInfo.student ? singleInfo.student : null;
+      var selectorEl = singleInfo ? singleInfo.selectorEl : null;
       var pageEditControls = 0;
       for (var rIdx = 0; rIdx < collected.roots.length; rIdx++) {
-        var ctrls = getEditableControls(collected.roots[rIdx]);
-        for (var ci = 0; ci < ctrls.length; ci++) {
-          if (!isSearchOrFilterControl(ctrls[ci])) pageEditControls++;
-        }
+        pageEditControls += countGradeControlsInScope(collected.roots[rIdx], alumnos);
       }
+      var pageNextBtn = singleStudent ? findModalNextButton(collected.roots[0], selectorEl) : null;
       var modo = "NO_DETECTADO";
       if (matchedStudents >= 2) {
         if (anyOpenControls === 0 && anyExplicitNav > 0 && anyExplicitNav >= anyClickable) {
@@ -754,9 +1130,13 @@ function ejecutarAccionEnFrame(REQ) {
         columnas: columnas,
         alumnosEnTabla: matchedStudents,
         alumnoDetectadoEnFicha: singleStudent ? singleStudent.nombreSeneca : null,
+        puedeAvanzarEnFicha: Boolean(modo === "FICHA_ALUMNO" && pageNextBtn),
         _collected: collected,
         _allRows: allRows,
-        _singleStudentObj: singleStudent
+        _singleStudentObj: singleStudent,
+        _activeModalEl: null,
+        _selectorEl: selectorEl,
+        _nextBtn: pageNextBtn
       };
     }
     function pickSingleTarget(gradeCells, cfgObj) {
@@ -829,7 +1209,7 @@ function ejecutarAccionEnFrame(REQ) {
         el.textContent = finalVal;
       } else {
         var proto = tag === "textarea" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
-        var desc = Object.getOwnPropertyDescriptor(proto, "value");
+        var desc = proto ? Object.getOwnPropertyDescriptor(proto, "value") : null;
         if (desc && desc.set) desc.set.call(el, finalVal);
         else el.value = finalVal;
       }
@@ -895,7 +1275,7 @@ function ejecutarAccionEnFrame(REQ) {
       var doc = cell.ownerDocument || document;
       var beforeActive = null;
       try { beforeActive = doc.activeElement; } catch (e) {}
-      var innerClickable = cell.querySelector(".p-cell-editor, .ui-cell-editor, input, select, button, a, span, div") || cell;
+      var innerClickable = cell.querySelector('.p-cell-editor, .ui-cell-editor, input, select, button, [role="button"], a, [href], [onclick], span, div') || cell;
       dispatchClickSequence(innerClickable, false);
       if (innerClickable !== cell) dispatchClickSequence(cell, false);
       var immediate = findSpawnedControl(cell, doc, beforeActive);
@@ -960,6 +1340,144 @@ function ejecutarAccionEnFrame(REQ) {
         }
       } catch (e) {}
     }
+    function fillSingleStudentScreen(scanObj, cfgObj) {
+      var alF = scanObj._singleStudentObj;
+      var alumnosF = Array.isArray(cfgObj.alumnos) ? cfgObj.alumnos : [];
+      var notasF = (alF && alF.notas) || {};
+      var isAllF = cfgObj.criterioSeleccionado === "__ALL__";
+      var scopesF = scanObj._activeModalEl ? [scanObj._activeModalEl] : scanObj._collected.roots;
+      var puedeAvanzar = Boolean(scanObj.puedeAvanzarEnFicha || scanObj._nextBtn);
+
+      var allCtrls = [];
+      for (var rf = 0; rf < scopesF.length; rf++) {
+        var cArr = getEditableControls(scopesF[rf]);
+        for (var cfIdx = 0; cfIdx < cArr.length; cfIdx++) {
+          var ctrlItem = cArr[cfIdx];
+          if (isSearchOrFilterControl(ctrlItem) || isStudentSelectorControl(ctrlItem, alumnosF)) continue;
+          var ctx = getControlContextText(ctrlItem, scanObj._activeModalEl || scopesF[rf], scanObj._selectorEl, alumnosF);
+          if (ctx.indexOf("observ") !== -1 || ctx.indexOf("coment") !== -1 || ctx.indexOf("anotac") !== -1) continue;
+          allCtrls.push({ control: ctrlItem, ctx: ctx });
+        }
+      }
+
+      if (isAllF) {
+        var criteriosActF = Array.isArray(cfgObj.criteriosActividad) ? cfgObj.criteriosActividad : [];
+        var filledVals = [];
+        var totalConNotaAll = 0;
+        var usedCtrls = [];
+        for (var ci = 0; ci < criteriosActF.length; ci++) {
+          var cod = criteriosActF[ci];
+          var v = notasF[cod];
+          if (!v) continue;
+          totalConNotaAll++;
+          var matchedCtrl = null;
+          for (var m = 0; m < allCtrls.length; m++) {
+            if (usedCtrls.indexOf(allCtrls[m].control) !== -1) continue;
+            if (headerMatchesCriterion(allCtrls[m].ctx, cod)) {
+              matchedCtrl = allCtrls[m].control;
+              break;
+            }
+          }
+          if (!matchedCtrl && allCtrls.length === 1 && usedCtrls.length === 0) {
+            matchedCtrl = allCtrls[0].control;
+          }
+          if (matchedCtrl && applyControlValue(matchedCtrl, v, matchedCtrl.closest ? matchedCtrl.closest("td, .form-group, .p-field, .criterio-row") : null)) {
+            usedCtrls.push(matchedCtrl);
+            filledVals.push(v);
+          }
+        }
+        var okAll = filledVals.length > 0;
+        if (okAll) {
+          showPageToast("Cuaderno de Zambrano: " + alF.nombreSeneca + " -> " + filledVals.join(" · ") + ". Pulsa Guardar o cambia de alumno.");
+        }
+        return {
+          ok: okAll,
+          totalConNota: totalConNotaAll,
+          rellenados: filledVals.length,
+          sinNotaLocal: totalConNotaAll === 0 ? 1 : 0,
+          noEncontrados: okAll ? [] : [alF.nombreSeneca],
+          multiplesColumnas: !okAll && allCtrls.length > 1,
+          maxColumnasDetectadas: allCtrls.length,
+          filasTablaDetectadas: 1,
+          celdasActivadas: 0,
+          modoPantalla: "FICHA_ALUMNO",
+          alumnoDetectadoEnFicha: alF.nombreSeneca,
+          notaEnFicha: filledVals.join(" · ") || null,
+          puedeAvanzarEnFicha: puedeAvanzar,
+          columnasDetectadas: scanObj.columnas,
+          mensajeError: totalConNotaAll === 0
+            ? (alF.nombreSeneca + " no tiene notas locales para los criterios de esta actividad.")
+            : (okAll ? null : ("Ficha de " + alF.nombreSeneca + " detectada, pero no se identificó la casilla de criterio."))
+        };
+      }
+
+      var valF = notasF[cfgObj.criterioSeleccionado];
+      if (!valF) {
+        return {
+          ok: false,
+          totalConNota: 0,
+          rellenados: 0,
+          sinNotaLocal: 1,
+          noEncontrados: [],
+          multiplesColumnas: false,
+          maxColumnasDetectadas: allCtrls.length,
+          filasTablaDetectadas: 1,
+          celdasActivadas: 0,
+          modoPantalla: "FICHA_ALUMNO",
+          alumnoDetectadoEnFicha: alF.nombreSeneca,
+          puedeAvanzarEnFicha: puedeAvanzar,
+          columnasDetectadas: scanObj.columnas,
+          mensajeError: alF.nombreSeneca + " no tiene nota local para este criterio."
+        };
+      }
+
+      var targetCtrl = null;
+      if (allCtrls.length === 1) {
+        targetCtrl = allCtrls[0].control;
+      } else if (allCtrls.length > 1) {
+        for (var k = 0; k < allCtrls.length; k++) {
+          if (headerMatchesCriterion(allCtrls[k].ctx, cfgObj.criterioSeleccionado)) {
+            targetCtrl = allCtrls[k].control;
+            break;
+          }
+        }
+        if (!targetCtrl && cfgObj.actividadNombre) {
+          for (var k2 = 0; k2 < allCtrls.length; k2++) {
+            if (headerMatchesActivity(allCtrls[k2].ctx, cfgObj.actividadNombre)) {
+              targetCtrl = allCtrls[k2].control;
+              break;
+            }
+          }
+        }
+        if (!targetCtrl) {
+          var notaCtrls = allCtrls.filter(function (item) {
+            return item.ctx.indexOf("nota") !== -1 || item.ctx.indexOf("calif") !== -1;
+          });
+          if (notaCtrls.length === 1) targetCtrl = notaCtrls[0].control;
+        }
+      }
+      var okF = Boolean(targetCtrl && applyControlValue(targetCtrl, valF, targetCtrl.closest ? targetCtrl.closest("td, .form-group, .p-field") : null));
+      if (okF) {
+        showPageToast("Cuaderno de Zambrano: " + alF.nombreSeneca + " -> " + valF + ". Pulsa Guardar en Séneca.");
+      }
+      return {
+        ok: okF,
+        totalConNota: 1,
+        rellenados: okF ? 1 : 0,
+        sinNotaLocal: 0,
+        noEncontrados: okF ? [] : [alF.nombreSeneca],
+        multiplesColumnas: !okF && allCtrls.length > 1,
+        maxColumnasDetectadas: allCtrls.length,
+        filasTablaDetectadas: 1,
+        celdasActivadas: 0,
+        modoPantalla: "FICHA_ALUMNO",
+        alumnoDetectadoEnFicha: alF.nombreSeneca,
+        notaEnFicha: valF,
+        puedeAvanzarEnFicha: puedeAvanzar,
+        columnasDetectadas: scanObj.columnas,
+        mensajeError: okF ? null : ("Ficha de " + alF.nombreSeneca + " detectada, pero no se identificó la casilla exacta.")
+      };
+    }
 
     if (MODE === "SCAN_COLUMNS") {
       var s = scanSenecaScreen(CFG);
@@ -967,12 +1485,20 @@ function ejecutarAccionEnFrame(REQ) {
         modoPantalla: s.modoPantalla,
         columnas: s.columnas,
         alumnosEnTabla: s.alumnosEnTabla,
-        alumnoDetectadoEnFicha: s.alumnoDetectadoEnFicha
+        alumnoDetectadoEnFicha: s.alumnoDetectadoEnFicha,
+        puedeAvanzarEnFicha: Boolean(s.puedeAvanzarEnFicha)
       };
     }
 
     if (MODE === "OPEN_STUDENT") {
       var sOpen = scanSenecaScreen(CFG);
+      if (sOpen.modoPantalla === "FICHA_ALUMNO") {
+        return {
+          ok: true,
+          openedStudent: sOpen.alumnoDetectadoEnFicha,
+          alreadyModal: true
+        };
+      }
       var allRowsOpen = sOpen._allRows;
       var targetName = norm(CFG.targetStudentName || "");
       var alumnosOpen = Array.isArray(CFG.alumnos) ? CFG.alumnos : [];
@@ -998,9 +1524,93 @@ function ejecutarAccionEnFrame(REQ) {
         return { ok: false, mensajeError: "Elige la columna concreta antes de abrir la ficha." };
       }
       var cellOpen = pickedOpen.target.cell;
-      var linkOrTarget = cellOpen.querySelector('a, [href], button, [role="link"], [onclick], span, div') || cellOpen;
+      var linkOrTarget =
+        cellOpen.querySelector('button, [role="button"], a, [href], [role="link"], [onclick]') ||
+        cellOpen.querySelector("i, svg, span, div") ||
+        cellOpen;
       dispatchClickSequence(linkOrTarget, false);
       return { ok: true, openedStudent: chosenAl.nombreSeneca };
+    }
+
+    if (MODE === "NEXT_AND_FILL_MODAL") {
+      var scanNext = scanSenecaScreen(CFG);
+      if (scanNext.modoPantalla !== "FICHA_ALUMNO" || !scanNext._nextBtn) {
+        return {
+          ok: false,
+          totalConNota: 1,
+          rellenados: 0,
+          sinNotaLocal: 0,
+          noEncontrados: [],
+          multiplesColumnas: false,
+          maxColumnasDetectadas: 0,
+          filasTablaDetectadas: 0,
+          celdasActivadas: 0,
+          modoPantalla: scanNext.modoPantalla,
+          alumnoDetectadoEnFicha: scanNext.alumnoDetectadoEnFicha,
+          puedeAvanzarEnFicha: Boolean(scanNext.puedeAvanzarEnFicha),
+          columnasDetectadas: scanNext.columnas,
+          mensajeError: "No se detectó el botón siguiente (>) activo dentro de la ficha."
+        };
+      }
+      var prevStudent = scanNext.alumnoDetectadoEnFicha || "";
+      var prevNorm = norm(prevStudent);
+      dispatchClickSequence(scanNext._nextBtn, false);
+      return new Promise(function (resolve) {
+        var elapsed = 0;
+        function pollNext() {
+          elapsed += 80;
+          var sNow = scanSenecaScreen(CFG);
+          var newName = sNow.alumnoDetectadoEnFicha || "";
+          var changed = sNow.modoPantalla === "FICHA_ALUMNO" && newName && norm(newName) !== prevNorm;
+          if (changed) {
+            setTimeout(function () {
+              var sFinal = scanSenecaScreen(CFG);
+              if (sFinal.modoPantalla === "FICHA_ALUMNO") {
+                resolve(fillSingleStudentScreen(sFinal, CFG));
+              } else {
+                resolve({
+                  ok: false,
+                  totalConNota: 1,
+                  rellenados: 0,
+                  sinNotaLocal: 0,
+                  noEncontrados: [],
+                  multiplesColumnas: false,
+                  maxColumnasDetectadas: 0,
+                  filasTablaDetectadas: 0,
+                  celdasActivadas: 0,
+                  modoPantalla: sFinal.modoPantalla,
+                  alumnoDetectadoEnFicha: sFinal.alumnoDetectadoEnFicha,
+                  puedeAvanzarEnFicha: Boolean(sFinal.puedeAvanzarEnFicha),
+                  columnasDetectadas: sFinal.columnas,
+                  mensajeError: "La ficha se cerró antes de poder rellenar la nota."
+                });
+              }
+            }, 60);
+            return;
+          }
+          if (elapsed >= 1600) {
+            resolve({
+              ok: false,
+              totalConNota: 1,
+              rellenados: 0,
+              sinNotaLocal: 0,
+              noEncontrados: [],
+              multiplesColumnas: false,
+              maxColumnasDetectadas: 0,
+              filasTablaDetectadas: 1,
+              celdasActivadas: 0,
+              modoPantalla: sNow.modoPantalla,
+              alumnoDetectadoEnFicha: sNow.alumnoDetectadoEnFicha || prevStudent,
+              puedeAvanzarEnFicha: Boolean(sNow.puedeAvanzarEnFicha),
+              columnasDetectadas: sNow.columnas,
+              mensajeError: "No cambió al siguiente alumno al pulsar > (puede que sea el último de la lista)."
+            });
+            return;
+          }
+          setTimeout(pollNext, 80);
+        }
+        setTimeout(pollNext, 80);
+      });
     }
 
     if (MODE === "DIAGNOSE") {
@@ -1045,11 +1655,15 @@ function ejecutarAccionEnFrame(REQ) {
           unmatchedSample.push(alD.nombreSeneca);
         }
       }
+      if (scanD.modoPantalla === "FICHA_ALUMNO" && scanD._activeModalEl) {
+        openInputsCount = countGradeControlsInScope(scanD._activeModalEl, alumnosD);
+        matchedStudents = 1;
+      }
       var hint;
       if (scanD.modoPantalla === "NAVEGACION_POR_ALUMNO") {
-        hint = "Tabla resumen (" + matchedStudents + " alumnos, " + scanD.columnas.length + " columnas): al pulsar abre ficha individual.";
+        hint = "Tabla de resumen (" + matchedStudents + " alumnos, " + scanD.columnas.length + " columnas): las celdas abren el modal individual del alumno al pulsar.";
       } else if (scanD.modoPantalla === "FICHA_ALUMNO") {
-        hint = "Ficha individual detectada para: " + (scanD.alumnoDetectadoEnFicha || "") + ".";
+        hint = "Modal/ficha individual detectado para: " + (scanD.alumnoDetectadoEnFicha || "") + " (" + openInputsCount + " casilla(s) de nota).";
       } else if (matchedStudents > 0 && clickableCellsCount > 0 && openInputsCount === 0) {
         hint = "Detectados " + matchedStudents + " alumnos en modo click-para-editar (" + clickableCellsCount + " celdas clicables).";
       } else if (matchedStudents > 0 && openInputsCount > 0) {
@@ -1062,7 +1676,8 @@ function ejecutarAccionEnFrame(REQ) {
       var colsTxt = scanD.columnas.map(function (c) { return c.indice + ": " + c.titulo; }).join(" | ");
       var lines = [
         "URL: " + String((window.location && window.location.href) || ""),
-        "Modo detectado: " + scanD.modoPantalla,
+        "Modo detectado: " + scanD.modoPantalla + (scanD._activeModalEl ? " (Modal superpuesto)" : ""),
+        "Alumno en ficha: " + (scanD.alumnoDetectadoEnFicha || "(ninguno)") + " | Siguiente (>): " + (scanD.puedeAvanzarEnFicha ? "Sí" : "No"),
         "Roots accesibles: " + collectedD.roots.length + " (bloqueados: " + collectedD.blockedFrames + ")",
         "Tablas/Rejillas: " + tablesSet.length + " | Filas totales: " + allRowsD.length,
         "Alumnos encontrados: " + matchedStudents + "/" + alumnosD.length,
@@ -1070,7 +1685,7 @@ function ejecutarAccionEnFrame(REQ) {
         "Columnas de nota (" + scanD.columnas.length + "): " + (colsTxt || "(ninguna)"),
         "Diagnóstico: " + hint
       ];
-      if (unmatchedSample.length > 0) {
+      if (unmatchedSample.length > 0 && scanD.modoPantalla !== "FICHA_ALUMNO") {
         lines.push("No encontrados (muestra): " + unmatchedSample.join(", "));
       }
       return {
@@ -1084,6 +1699,7 @@ function ejecutarAccionEnFrame(REQ) {
         clickableCellsCount: clickableCellsCount,
         modoPantalla: scanD.modoPantalla,
         alumnoDetectadoEnFicha: scanD.alumnoDetectadoEnFicha,
+        puedeAvanzarEnFicha: Boolean(scanD.puedeAvanzarEnFicha),
         columnasDetectadas: scanD.columnas,
         headersSample: headersSample,
         unmatchedSample: unmatchedSample,
@@ -1094,75 +1710,7 @@ function ejecutarAccionEnFrame(REQ) {
     // MODE === "FILL"
     var scanFill = scanSenecaScreen(CFG);
     if (scanFill.modoPantalla === "FICHA_ALUMNO") {
-      var alF = scanFill._singleStudentObj;
-      var notasF = (alF && alF.notas) || {};
-      var isAllF = CFG.criterioSeleccionado === "__ALL__";
-      var valF = isAllF ? null : notasF[CFG.criterioSeleccionado];
-      if (isAllF) {
-        var cListF = Array.isArray(CFG.criteriosActividad) ? CFG.criteriosActividad : [];
-        for (var cf = 0; cf < cListF.length; cf++) {
-          if (notasF[cListF[cf]]) { valF = notasF[cListF[cf]]; break; }
-        }
-      }
-      if (!valF) {
-        return {
-          ok: false, totalConNota: 0, rellenados: 0, sinNotaLocal: 1, noEncontrados: [],
-          multiplesColumnas: false, maxColumnasDetectadas: 0, filasTablaDetectadas: 1, celdasActivadas: 0,
-          modoPantalla: "FICHA_ALUMNO", alumnoDetectadoEnFicha: alF.nombreSeneca,
-          columnasDetectadas: scanFill.columnas,
-          mensajeError: alF.nombreSeneca + " no tiene nota local para este criterio."
-        };
-      }
-      var rootsF = scanFill._collected.roots;
-      var allCtrls = [];
-      for (var rf = 0; rf < rootsF.length; rf++) {
-        var cArr = getEditableControls(rootsF[rf]);
-        for (var cfIdx = 0; cfIdx < cArr.length; cfIdx++) {
-          var ctrlItem = cArr[cfIdx];
-          if (isSearchOrFilterControl(ctrlItem)) continue;
-          var ctx = getControlContextText(ctrlItem);
-          if (ctx.indexOf("observ") !== -1 || ctx.indexOf("coment") !== -1 || ctx.indexOf("anotac") !== -1) continue;
-          allCtrls.push({ control: ctrlItem, ctx: ctx });
-        }
-      }
-      var targetCtrl = null;
-      if (allCtrls.length === 1) {
-        targetCtrl = allCtrls[0].control;
-      } else if (allCtrls.length > 1) {
-        for (var k = 0; k < allCtrls.length; k++) {
-          if (headerMatchesCriterion(allCtrls[k].ctx, CFG.criterioSeleccionado) ||
-              headerMatchesActivity(allCtrls[k].ctx, CFG.actividadNombre)) {
-            targetCtrl = allCtrls[k].control;
-            break;
-          }
-        }
-        if (!targetCtrl) {
-          var notaCtrls = allCtrls.filter(function (item) {
-            return item.ctx.indexOf("nota") !== -1 || item.ctx.indexOf("calif") !== -1;
-          });
-          if (notaCtrls.length === 1) targetCtrl = notaCtrls[0].control;
-        }
-      }
-      var okF = Boolean(targetCtrl && applyControlValue(targetCtrl, valF, targetCtrl.closest("td, .form-group, .p-field")));
-      if (okF) {
-        showPageToast("Cuaderno de Zambrano: " + alF.nombreSeneca + " -> " + valF + ". Pulsa Guardar en Séneca.");
-      }
-      return {
-        ok: okF,
-        totalConNota: 1,
-        rellenados: okF ? 1 : 0,
-        sinNotaLocal: 0,
-        noEncontrados: okF ? [] : [alF.nombreSeneca],
-        multiplesColumnas: !okF && allCtrls.length > 1,
-        maxColumnasDetectadas: allCtrls.length,
-        filasTablaDetectadas: 1,
-        celdasActivadas: 0,
-        modoPantalla: "FICHA_ALUMNO",
-        alumnoDetectadoEnFicha: alF.nombreSeneca,
-        notaEnFicha: valF,
-        columnasDetectadas: scanFill.columnas,
-        mensajeError: okF ? null : ("Ficha de " + alF.nombreSeneca + " detectada, pero no se identificó la casilla exacta.")
-      };
+      return fillSingleStudentScreen(scanFill, CFG);
     }
 
     if (scanFill.modoPantalla === "NAVEGACION_POR_ALUMNO") {
@@ -1177,6 +1725,7 @@ function ejecutarAccionEnFrame(REQ) {
         filasTablaDetectadas: scanFill.alumnosEnTabla,
         celdasActivadas: 0,
         modoPantalla: "NAVEGACION_POR_ALUMNO",
+        puedeAvanzarEnFicha: false,
         columnasDetectadas: scanFill.columnas
       };
     }
@@ -1288,6 +1837,7 @@ function ejecutarAccionEnFrame(REQ) {
           filasTablaDetectadas: filasTablaDetectadas,
           celdasActivadas: celdasActivadas,
           modoPantalla: forcedMode || (filasTablaDetectadas > 0 ? "MULTI_ALUMNO" : "NO_DETECTADO"),
+          puedeAvanzarEnFicha: false,
           columnasDetectadas: scanFill.columnas
         });
       }
@@ -1367,8 +1917,30 @@ function ejecutarAccionEnFrame(REQ) {
       filasTablaDetectadas: 0,
       celdasActivadas: 0,
       modoPantalla: "NO_DETECTADO",
+      puedeAvanzarEnFicha: false,
       mensajeError: String(err && err.message ? err.message : err)
     };
+  }
+}
+
+function handleFichaModalResult(fichaRes) {
+  detectedMode = "FICHA_ALUMNO";
+  detectedStudentInFicha = fichaRes.alumnoDetectadoEnFicha || null;
+  hasNextInModal = Boolean(fichaRes.puedeAvanzarEnFicha);
+  updateNavGuide();
+  if (fichaRes.ok) {
+    showResult(
+      "ok",
+      `Ficha de ${fichaRes.alumnoDetectadoEnFicha || "alumno"} rellenada (${fichaRes.notaEnFicha || ""}). ` +
+      (hasNextInModal
+        ? "Pulsa 'Siguiente ▶ y volcar' para el próximo alumno o Guardar en Séneca."
+        : "Pulsa Guardar en Séneca y vuelve para el siguiente.")
+    );
+  } else {
+    showResult(
+      "warn",
+      fichaRes.mensajeError || `Ficha de ${fichaRes.alumnoDetectadoEnFicha || "alumno"} detectada, sin coincidencia automática.`
+    );
   }
 }
 
@@ -1377,6 +1949,7 @@ async function volcarEnPestanaActiva() {
   clearResult();
   btnVolcar.disabled = true;
   btnDiagnostico.disabled = true;
+  btnSiguienteModal.disabled = true;
   showResult("info", "Detectando pantalla y rellenando notas...");
   try {
     const tabs = await ext.tabs.query({ active: true, currentWindow: true });
@@ -1398,14 +1971,10 @@ async function volcarEnPestanaActiva() {
     const withCols = frameResults.find((r) => Array.isArray(r.columnasDetectadas) && r.columnasDetectadas.length > 0);
     if (withCols) populateColumnSelect(withCols.columnasDetectadas);
 
-    const fichaOk = frameResults.find((r) => r.modoPantalla === "FICHA_ALUMNO" && r.ok);
-    if (fichaOk) {
-      detectedMode = "FICHA_ALUMNO";
-      updateNavGuide();
-      showResult(
-        "ok",
-        `Ficha de ${fichaOk.alumnoDetectadoEnFicha || "alumno"} rellenada (${fichaOk.notaEnFicha || ""}). Pulsa Guardar en Séneca y vuelve para el siguiente.`
-      );
+    const fichaRes = frameResults.find((r) => r.modoPantalla === "FICHA_ALUMNO" && r.ok)
+      || frameResults.find((r) => r.modoPantalla === "FICHA_ALUMNO");
+    if (fichaRes) {
+      handleFichaModalResult(fichaRes);
       return;
     }
 
@@ -1423,6 +1992,8 @@ async function volcarEnPestanaActiva() {
 
     if (navMode && !frameResults.some((r) => r.rellenados > 0)) {
       detectedMode = "NAVEGACION_POR_ALUMNO";
+      detectedStudentInFicha = null;
+      hasNextInModal = false;
       updateNavGuide();
       showResult(
         "warn",
@@ -1434,6 +2005,8 @@ async function volcarEnPestanaActiva() {
     conTabla.sort((a, b) => (b.rellenados - a.rellenados) || (b.filasTablaDetectadas - a.filasTablaDetectadas));
     const best = conTabla[0];
     detectedMode = best.modoPantalla || "MULTI_ALUMNO";
+    detectedStudentInFicha = null;
+    hasNextInModal = false;
     updateNavGuide();
     const clicadasTxt = best.celdasActivadas > 0 ? ` (${best.celdasActivadas} clicadas)` : "";
 
@@ -1468,6 +2041,56 @@ async function volcarEnPestanaActiva() {
     const alumnos = currentPayload && Array.isArray(currentPayload.alumnos) ? currentPayload.alumnos : [];
     btnDiagnostico.disabled = alumnos.length === 0;
     btnVolcar.disabled = !currentPayload || Number((currentMeta && currentMeta.conNota) || 0) === 0;
+    updateNavGuide();
+  }
+}
+
+async function siguienteYVolcarEnModal() {
+  if (!currentPayload) return;
+  clearResult();
+  btnVolcar.disabled = true;
+  btnDiagnostico.disabled = true;
+  btnSiguienteModal.disabled = true;
+  showResult("info", "Pasando al siguiente alumno y volcando nota...");
+  try {
+    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab || !tab.id) {
+      showResult("err", "No se encontró ninguna pestaña activa.");
+      return;
+    }
+    const cfgToSend = Object.assign({}, currentPayload, {
+      columnaIndice: getSelectedColumnIndex()
+    });
+    const injected = await ext.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: ejecutarAccionEnFrame,
+      args: [{ mode: "NEXT_AND_FILL_MODAL", cfg: cfgToSend }]
+    });
+    const frameResults = (injected || []).map((r) => r && r.result).filter(Boolean);
+    const best = frameResults.find((r) => r.modoPantalla === "FICHA_ALUMNO" && r.ok)
+      || frameResults.find((r) => r.modoPantalla === "FICHA_ALUMNO")
+      || frameResults[0];
+    if (!best) {
+      showResult("err", "No se recibió respuesta de la ficha en Séneca.");
+      return;
+    }
+    if (best.modoPantalla === "FICHA_ALUMNO") {
+      handleFichaModalResult(best);
+    } else {
+      detectedMode = best.modoPantalla || "NO_DETECTADO";
+      detectedStudentInFicha = null;
+      hasNextInModal = false;
+      updateNavGuide();
+      showResult("warn", best.mensajeError || "No se detectó la ficha abierta tras avanzar.");
+    }
+  } catch (err) {
+    showResult("err", `Error pasando al siguiente alumno: ${err && err.message ? err.message : err}`);
+  } finally {
+    const alumnos = currentPayload && Array.isArray(currentPayload.alumnos) ? currentPayload.alumnos : [];
+    btnDiagnostico.disabled = alumnos.length === 0;
+    btnVolcar.disabled = !currentPayload || Number((currentMeta && currentMeta.conNota) || 0) === 0;
+    updateNavGuide();
   }
 }
 
@@ -1495,7 +2118,7 @@ async function abrirAlumnoActualEnPestana() {
       if (guiaIdx + 1 < conNota.length) guiaIdx++;
       updateNavGuide();
       showResult("info", `Abriendo ficha de ${al.nombreSeneca}. Cuando cargue, pulsa 'Volcar notas'.`);
-      setTimeout(escanearColumnasPestana, 900);
+      setTimeout(escanearColumnasPestana, 700);
     } else {
       const errMsg = (results.find((r) => r.mensajeError) || {}).mensajeError || "Elige arriba la columna concreta antes de abrir la ficha.";
       showResult("warn", errMsg);
@@ -1528,7 +2151,9 @@ async function diagnosticarPestanaActiva() {
       showDiagnostic("No se recibió respuesta de los frames de esta pestaña.");
       return;
     }
+    const modeRank = (m) => (m === "FICHA_ALUMNO" ? 3 : (m === "NAVEGACION_POR_ALUMNO" ? 2 : (m === "MULTI_ALUMNO" ? 1 : 0)));
     frameResults.sort((a, b) =>
+      (modeRank(b.modoPantalla) - modeRank(a.modoPantalla)) ||
       (b.rowsMatchedStudents - a.rowsMatchedStudents) ||
       ((b.openInputsCount + b.clickableCellsCount) - (a.openInputsCount + a.clickableCellsCount)) ||
       (b.tablesCount - a.tablesCount)
@@ -1539,6 +2164,8 @@ async function diagnosticarPestanaActiva() {
     }
     if (best.modoPantalla) {
       detectedMode = best.modoPantalla;
+      detectedStudentInFicha = best.alumnoDetectadoEnFicha || null;
+      hasNextInModal = Boolean(best.puedeAvanzarEnFicha);
       updateNavGuide();
     }
     const header = frameResults.length > 1
@@ -1577,6 +2204,7 @@ btnNextAlumno.addEventListener("click", () => {
   }
 });
 btnAbrirAlumno.addEventListener("click", abrirAlumnoActualEnPestana);
+btnSiguienteModal.addEventListener("click", siguienteYVolcarEnModal);
 btnRefrescar.addEventListener("click", cargarPayload);
 btnVolcar.addEventListener("click", volcarEnPestanaActiva);
 btnDiagnostico.addEventListener("click", diagnosticarPestanaActiva);
