@@ -129,6 +129,44 @@
       font-size: 11px;
       border-radius: 6px;
     }
+    .col-row {
+      display: none;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .col-row.visible {
+      display: flex;
+    }
+    .col-row select {
+      flex: 1;
+      min-width: 0;
+      padding: 7px 8px;
+      font-size: 12px;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      background: #FFFFFF;
+      color: #0F172A;
+    }
+    .nav-guide {
+      display: none;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background: #EFF6FF;
+      border: 1px solid #BFDBFE;
+      border-radius: 8px;
+      font-size: 12px;
+      color: #1E3A8A;
+    }
+    .nav-guide.visible {
+      display: block;
+    }
+    .nav-guide-controls {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      align-items: center;
+    }
     .hint {
       margin-top: 8px;
       font-size: 11px;
@@ -145,6 +183,22 @@
 
   <div id="infoCard" class="card">
     Buscando datos en la app de escritorio (puerto 18492)…
+  </div>
+
+  <div id="colRow" class="col-row">
+    <select id="colSelect" title="Columna destino en Séneca">
+      <option value="0">Auto (por cabecera o única)</option>
+    </select>
+    <button id="btnDetectarCols" class="btn-secondary btn-mini" title="Detectar nombres reales de columnas">Detectar</button>
+  </div>
+
+  <div id="navGuide" class="nav-guide">
+    <div id="navGuideText">Modo ficha</div>
+    <div class="nav-guide-controls">
+      <button id="btnPrevAlumno" class="btn-secondary btn-mini">◀</button>
+      <button id="btnNextAlumno" class="btn-secondary btn-mini">▶</button>
+      <button id="btnAbrirAlumno" class="btn-primary btn-mini" style="flex:1;">Abrir ficha en Séneca</button>
+    </div>
   </div>
 
   <div class="actions">
@@ -164,7 +218,7 @@
   </div>
 
   <div class="hint">
-    Abre en Séneca la pantalla de evaluación de tu actividad/criterios y pulsa <b>Volcar notas</b>. Revisa las celdas marcadas en verde antes de guardar en Séneca.
+    Abre en Séneca la actividad o la ficha de un alumno y pulsa <b>Volcar notas</b>. Revisa las celdas marcadas en verde antes de guardar en Séneca.
   </div>
 
   <script src="popup.js"></script>

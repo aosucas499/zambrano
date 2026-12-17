@@ -33,11 +33,17 @@ from .. import seneca_assistant, seneca_bridge
 from ..models import ActividadEvaluacion, Alumno, CriterioEvaluacion, NotaEvaluacion
 from ..seneca_assistant import (
     CRITERIO_TODOS,
+    MODO_FICHA_ALUMNO,
+    MODO_MULTI_ALUMNO,
+    MODO_NAVEGACION_ALUMNO,
+    MODO_NO_DETECTADO,
     URL_PORTAL_DOCENTE,
     URL_SENECA_PORTAL,
     AlumnoNotaVolcado,
     FormatoNotaSeneca,
+    SenecaColumnaDetectada,
     SenecaDiagnosticoResultado,
+    SenecaEscaneoPantalla,
     SenecaVolcadoResultado,
 )
 from ..seneca_bridge import SenecaBridgeServer
@@ -126,6 +132,9 @@ class SenecaAssistantDialog(QDialog):
         self._filas_actuales: list[AlumnoNotaVolcado] = []
         self._criterios_act_actual: list[str] = []
         self._ultimo_resultado: SenecaVolcadoResultado | None = None
+        self._columnas_detectadas: list[SenecaColumnaDetectada] = []
+        self._escaneo_pantalla: SenecaEscaneoPantalla | None = None
+        self._alumno_guia_idx: int = 0
         self._popup_dialogs: list[QDialog] = []
         self._job_activo = False
         self._poll_ticks = 0
@@ -209,10 +218,16 @@ class SenecaAssistantDialog(QDialog):
         row_col.addWidget(QLabel("<b>Columna destino:</b>"))
         self.cmb_columna = QComboBox()
         self.cmb_columna.addItem("Auto (cabecera o única)", 0)
-        for i in range(1, 9):
+        for i in range(1, 13):
             self.cmb_columna.addItem(f"Columna {i}", i)
         self.cmb_columna.currentIndexChanged.connect(self._sincronizar_bridge)
+        self.btn_detectar_cols = QPushButton("🔄")
+        self.btn_detectar_cols.setProperty("class", "outlinedBtn")
+        self.btn_detectar_cols.setFixedWidth(36)
+        self.btn_detectar_cols.setToolTip("Detectar columnas reales de esta pantalla de Séneca")
+        self.btn_detectar_cols.clicked.connect(self._escanear_columnas_en_web)
         row_col.addWidget(self.cmb_columna, 1)
+        row_col.addWidget(self.btn_detectar_cols)
         l_lay.addLayout(row_col)
 
         self.lbl_resumen_notas = QLabel()
@@ -228,6 +243,40 @@ class SenecaAssistantDialog(QDialog):
         self.preview_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.preview_table.setColumnWidth(1, 90)
         l_lay.addWidget(self.preview_table, 1)
+
+        # Barra guiada para tablas donde cada celda abre la ficha individual del alumno
+        self.nav_guia_bar = QFrame()
+        self.nav_guia_bar.setStyleSheet(
+            "QFrame { background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; }"
+        )
+        ng_lay = QVBoxLayout(self.nav_guia_bar)
+        ng_lay.setContentsMargins(8, 6, 8, 6)
+        ng_lay.setSpacing(4)
+        self.lbl_guia_alumno = QLabel()
+        self.lbl_guia_alumno.setWordWrap(True)
+        self.lbl_guia_alumno.setStyleSheet("color:#1E3A8A; font-size:11px; border:none;")
+        ng_lay.addWidget(self.lbl_guia_alumno)
+        ng_btns = QHBoxLayout()
+        ng_btns.setSpacing(4)
+        self.btn_guia_prev = QPushButton("◀")
+        self.btn_guia_prev.setProperty("class", "outlinedBtn")
+        self.btn_guia_prev.setFixedWidth(34)
+        self.btn_guia_prev.setToolTip("Alumno anterior")
+        self.btn_guia_prev.clicked.connect(self._guia_anterior)
+        self.btn_guia_next = QPushButton("▶")
+        self.btn_guia_next.setProperty("class", "outlinedBtn")
+        self.btn_guia_next.setFixedWidth(34)
+        self.btn_guia_next.setToolTip("Siguiente alumno")
+        self.btn_guia_next.clicked.connect(self._guia_siguiente)
+        self.btn_guia_abrir = QPushButton("Abrir ficha en Séneca")
+        self.btn_guia_abrir.setProperty("class", "primaryBtn")
+        self.btn_guia_abrir.clicked.connect(self._abrir_alumno_guia)
+        ng_btns.addWidget(self.btn_guia_prev)
+        ng_btns.addWidget(self.btn_guia_next)
+        ng_btns.addWidget(self.btn_guia_abrir, 1)
+        ng_lay.addLayout(ng_btns)
+        self.nav_guia_bar.hide()
+        l_lay.addWidget(self.nav_guia_bar)
 
         row_volcar = QHBoxLayout()
         row_volcar.setSpacing(6)
@@ -398,6 +447,7 @@ class SenecaAssistantDialog(QDialog):
         if self.web_view is None:
             self.btn_volcar.setEnabled(False)
             self.btn_diagnostico.setEnabled(False)
+            self.btn_detectar_cols.setEnabled(False)
             detalle = f"<p style='color:#64748B; font-size:12px;'>Detalle: {web_init_error}</p>" if web_init_error else ""
             lbl_no_web = QLabel(
                 "<h3>Motor web QtWebEngine no disponible en este entorno</h3>"
@@ -566,6 +616,157 @@ class SenecaAssistantDialog(QDialog):
             self.preview_table.setItem(idx, 1, it_val)
 
         self._sincronizar_bridge()
+        self._actualizar_guia_bar()
+        if self.web_view is not None and act is not None:
+            self._escanear_columnas_en_web()
+
+    def _filas_con_nota(self) -> list[AlumnoNotaVolcado]:
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        if crit_sel == CRITERIO_TODOS:
+            return [
+                f for f in self._filas_actuales
+                if any(f.notas_por_criterio.get(c) for c in self._criterios_act_actual)
+            ]
+        return [f for f in self._filas_actuales if f.notas_por_criterio.get(crit_sel)]
+
+    def _actualizar_combo_columnas(self, cols: list[SenecaColumnaDetectada]) -> None:
+        self._columnas_detectadas = cols
+        prev_idx = int(self.cmb_columna.currentData() or 0)
+        self.cmb_columna.blockSignals(True)
+        self.cmb_columna.clear()
+        sugerida = next((c for c in cols if c.coincide_sugerido), None)
+        auto_label = (
+            f"Auto (★ {sugerida.indice}. {sugerida.titulo})"
+            if sugerida is not None
+            else "Auto (cabecera o única)"
+        )
+        self.cmb_columna.addItem(auto_label, 0)
+        if cols:
+            for col in cols:
+                tipo_tag = (
+                    "Abierta" if col.tipo == "EDITABLE_ABIERTA"
+                    else ("Ficha" if col.tipo == "NAVEGACION" else "Clic")
+                )
+                sug_tag = " ★" if col.coincide_sugerido else ""
+                self.cmb_columna.addItem(
+                    f"{col.indice}. {col.titulo} [{tipo_tag}]{sug_tag}",
+                    col.indice,
+                )
+        else:
+            for i in range(1, 13):
+                self.cmb_columna.addItem(f"Columna {i}", i)
+
+        restored = 0
+        for pos in range(self.cmb_columna.count()):
+            if int(self.cmb_columna.itemData(pos) or 0) == prev_idx:
+                restored = pos
+                break
+        self.cmb_columna.setCurrentIndex(restored)
+        self.cmb_columna.blockSignals(False)
+        self._sincronizar_bridge()
+
+    def _actualizar_guia_bar(self) -> None:
+        modo = (
+            self._escaneo_pantalla.modo_pantalla
+            if self._escaneo_pantalla is not None
+            else (self._ultimo_resultado.modo_pantalla if self._ultimo_resultado is not None else MODO_NO_DETECTADO)
+        )
+        filas_ok = self._filas_con_nota()
+        if self.web_view is None or modo != MODO_NAVEGACION_ALUMNO or not filas_ok:
+            self.nav_guia_bar.hide()
+            return
+        if self._alumno_guia_idx >= len(filas_ok):
+            self._alumno_guia_idx = 0
+        fila = filas_ok[self._alumno_guia_idx]
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        if crit_sel == CRITERIO_TODOS:
+            nota_txt = next(
+                (fila.notas_por_criterio[c] for c in self._criterios_act_actual if fila.notas_por_criterio.get(c)),
+                "—",
+            )
+        else:
+            nota_txt = fila.notas_por_criterio.get(crit_sel, "—")
+        self.lbl_guia_alumno.setText(
+            f"<b>Modo ficha · {self._alumno_guia_idx + 1}/{len(filas_ok)}:</b> "
+            f"{fila.nombre_seneca} (Nota: <b>{nota_txt}</b>)"
+        )
+        self.nav_guia_bar.show()
+
+    def _guia_anterior(self) -> None:
+        filas_ok = self._filas_con_nota()
+        if not filas_ok:
+            return
+        self._alumno_guia_idx = (self._alumno_guia_idx - 1) % len(filas_ok)
+        self._actualizar_guia_bar()
+
+    def _guia_siguiente(self) -> None:
+        filas_ok = self._filas_con_nota()
+        if not filas_ok:
+            return
+        self._alumno_guia_idx = (self._alumno_guia_idx + 1) % len(filas_ok)
+        self._actualizar_guia_bar()
+
+    def _abrir_alumno_guia(self) -> None:
+        act = self._actividad_actual()
+        filas_ok = self._filas_con_nota()
+        if not act or not self.web_view or not filas_ok or self._job_activo:
+            return
+        if self._alumno_guia_idx >= len(filas_ok):
+            self._alumno_guia_idx = 0
+        fila = filas_ok[self._alumno_guia_idx]
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        col_idx = int(self.cmb_columna.currentData() or 0)
+        js = seneca_assistant.generar_script_abrir_alumno(
+            filas=self._filas_actuales,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=crit_sel,
+            criterios_actividad=self._criterios_act_actual,
+            columna_indice=col_idx,
+            nombre_alumno_objetivo=fila.nombre_seneca,
+        )
+
+        def _on_open(raw: object) -> None:
+            try:
+                data = json.loads(raw) if isinstance(raw, str) else raw
+            except Exception:
+                data = None
+            if isinstance(data, dict) and data.get("ok"):
+                if self._alumno_guia_idx + 1 < len(filas_ok):
+                    self._alumno_guia_idx += 1
+                self._actualizar_guia_bar()
+                self.on_toast(f"Abriendo ficha de {fila.nombre_seneca}")
+                QTimer.singleShot(900, self._escanear_columnas_en_web)
+            else:
+                msg = (data.get("mensajeError") if isinstance(data, dict) else None) or (
+                    "Elige arriba la columna concreta antes de abrir la ficha."
+                )
+                self.lbl_estado_volcado.show()
+                self.lbl_estado_volcado.setStyleSheet("background:#FEF3C7; color:#92400E; padding:8px; border-radius:6px;")
+                self.lbl_estado_volcado.setText(str(msg))
+
+        self.web_view.page().runJavaScript(js, _on_open)
+
+    def _escanear_columnas_en_web(self) -> None:
+        act = self._actividad_actual()
+        if not act or not self.web_view or self._job_activo:
+            return
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        js = seneca_assistant.generar_script_escaneo_columnas(
+            filas=self._filas_actuales,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=crit_sel,
+            criterios_actividad=self._criterios_act_actual,
+        )
+        self.web_view.page().runJavaScript(js, self._on_js_scan_result)
+
+    def _on_js_scan_result(self, raw_result: object) -> None:
+        scan = seneca_assistant.parsear_escaneo_pantalla(raw_result)
+        if scan is None:
+            return
+        self._escaneo_pantalla = scan
+        if scan.columnas or scan.modo_pantalla != MODO_MULTI_ALUMNO:
+            self._actualizar_combo_columnas(scan.columnas)
+        self._actualizar_guia_bar()
 
     def _sincronizar_bridge(self) -> None:
         act = self._actividad_actual()
@@ -638,6 +839,7 @@ class SenecaAssistantDialog(QDialog):
         self.progress.hide()
         if ok:
             self.error_banner.hide()
+            self._escanear_columnas_en_web()
         else:
             self.lbl_web_error.setText(
                 f"No se pudo cargar {self.txt_url.text()}. Puedes reintentar o abrir Séneca en tu navegador externo."
@@ -774,6 +976,16 @@ class SenecaAssistantDialog(QDialog):
 
     def _mostrar_resultado_volcado(self, res: SenecaVolcadoResultado) -> None:
         self._ultimo_resultado = res
+        if res.columnas_detectadas:
+            self._actualizar_combo_columnas(res.columnas_detectadas)
+        if res.modo_pantalla != MODO_NO_DETECTADO:
+            self._escaneo_pantalla = SenecaEscaneoPantalla(
+                modo_pantalla=res.modo_pantalla,
+                columnas=res.columnas_detectadas or self._columnas_detectadas,
+                alumnos_en_tabla=res.filas_tabla_detectadas,
+                alumno_detectado_en_ficha=res.alumno_detectado_en_ficha,
+            )
+        self._actualizar_guia_bar()
         self.lbl_estado_volcado.show()
 
         if res.mensaje_error:
@@ -781,11 +993,28 @@ class SenecaAssistantDialog(QDialog):
             self.lbl_estado_volcado.setText(res.mensaje_error)
             return
 
+        if res.modo_pantalla == MODO_FICHA_ALUMNO and res.ok:
+            self.lbl_estado_volcado.setStyleSheet("background:#D1FAE5; color:#065F46; padding:8px; border-radius:6px; font-weight:600;")
+            self.lbl_estado_volcado.setText(
+                f"✅ Ficha de {res.alumno_detectado_en_ficha or 'alumno'} rellenada ({res.nota_en_ficha or ''}). "
+                "Pulsa Guardar en Séneca y vuelve para el siguiente alumno."
+            )
+            self.on_toast(f"Nota volcada en ficha de {res.alumno_detectado_en_ficha or 'alumno'}")
+            return
+
+        if res.modo_pantalla == MODO_NAVEGACION_ALUMNO:
+            self.lbl_estado_volcado.setStyleSheet("background:#FEF3C7; color:#92400E; padding:8px; border-radius:6px;")
+            self.lbl_estado_volcado.setText(
+                "Esta tabla abre la ficha de cada alumno al pulsar. Elige la columna arriba y usa 'Abrir ficha en Séneca', "
+                "o entra manualmente en una ficha y pulsa 'Volcar notas'."
+            )
+            return
+
         if res.multiples_columnas:
             self.lbl_estado_volcado.setStyleSheet("background:#FEF3C7; color:#92400E; padding:8px; border-radius:6px;")
             self.lbl_estado_volcado.setText(
                 f"Se detectaron {res.max_columnas_detectadas} columnas en la tabla. "
-                "Elige el número de columna destino arriba y vuelve a pulsar 'Volcar notas'."
+                "Elige el nombre de la columna destino arriba y vuelve a pulsar 'Volcar notas'."
             )
             return
 
@@ -837,6 +1066,16 @@ class SenecaAssistantDialog(QDialog):
 
     def _on_js_diagnostico_result(self, raw_result: object) -> None:
         diag: SenecaDiagnosticoResultado = seneca_assistant.parsear_diagnostico(raw_result)
+        if diag.columnas_detectadas:
+            self._actualizar_combo_columnas(diag.columnas_detectadas)
+        if diag.modo_pantalla != MODO_NO_DETECTADO:
+            self._escaneo_pantalla = SenecaEscaneoPantalla(
+                modo_pantalla=diag.modo_pantalla,
+                columnas=diag.columnas_detectadas or self._columnas_detectadas,
+                alumnos_en_tabla=diag.rows_matched_students,
+                alumno_detectado_en_ficha=diag.alumno_detectado_en_ficha,
+            )
+            self._actualizar_guia_bar()
         dlg = QDialog(self)
         dlg.setWindowTitle("Diagnóstico rápido de pantalla Séneca")
         dlg.resize(620, 380)

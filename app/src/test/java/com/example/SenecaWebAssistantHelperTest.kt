@@ -147,4 +147,57 @@ class SenecaWebAssistantHelperTest {
         assertEquals(listOf("alumno", "cuaderno trimestre"), diag.headersSample)
         assertEquals("Alumnos encontrados: 24/24", diag.summaryText)
     }
+
+    @Test
+    fun escaneoColumnasRealesAbrirAlumnoYParseoDeModos() {
+        val filas = SenecaWebAssistantHelper.construirFilasVolcado(
+            alumnos = alumnos,
+            actividad = actividad,
+            criteriosActividad = listOf("1.1.a", "2.1.a"),
+            notas = notas,
+            formato = FormatoNotaSeneca.COMA
+        )
+
+        val scanJs = SenecaWebAssistantHelper.generarScriptEscaneoColumnas(
+            filas = filas,
+            actividadNombre = "Escucha 1",
+            criterioSeleccionado = "1.1.a",
+            criteriosActividad = listOf("1.1.a", "2.1.a")
+        )
+        assertTrue(scanJs.contains("SCAN_COLUMNS"))
+        assertTrue(scanJs.contains("scanSenecaScreen"))
+
+        val openJs = SenecaWebAssistantHelper.generarScriptAbrirAlumno(
+            filas = filas,
+            actividadNombre = "Escucha 1",
+            criterioSeleccionado = "1.1.a",
+            criteriosActividad = listOf("1.1.a", "2.1.a"),
+            columnaIndice = 1,
+            nombreAlumnoObjetivo = "García López, Lucía"
+        )
+        assertTrue(openJs.contains("OPEN_STUDENT"))
+        assertTrue(openJs.contains("openStudentCellInGrid"))
+        assertTrue(openJs.contains("García López, Lucía"))
+
+        val rawScan = """
+            "{\"modoPantalla\":\"NAVEGACION_POR_ALUMNO\",\"alumnosEnTabla\":21,\"alumnoDetectadoEnFicha\":null,\"columnas\":[{\"indice\":1,\"titulo\":\"Situación de Aprendizaje 1 · Escucha 1\",\"headerNorm\":\"situacion de aprendizaje 1 escucha 1\",\"tipo\":\"NAVEGACION\",\"coincideSugerido\":true},{\"indice\":2,\"titulo\":\"Situación de Aprendizaje 1 · Lectura 1\",\"headerNorm\":\"situacion de aprendizaje 1 lectura 1\",\"tipo\":\"NAVEGACION\",\"coincideSugerido\":false}]}"
+        """.trimIndent()
+        val scan = SenecaWebAssistantHelper.parsearEscaneoPantalla(rawScan)
+        assertNotNull(scan)
+        assertEquals(SenecaWebAssistantHelper.MODO_NAVEGACION_ALUMNO, scan!!.modoPantalla)
+        assertEquals(21, scan.alumnosEnTabla)
+        assertEquals(2, scan.columnas.size)
+        assertEquals("Situación de Aprendizaje 1 · Escucha 1", scan.columnas[0].titulo)
+        assertTrue(scan.columnas[0].coincideSugerido)
+        assertEquals("NAVEGACION", scan.columnas[0].tipo)
+
+        val rawFicha = """
+            "{\"done\":true,\"processed\":1,\"total\":1,\"rellenados\":1,\"progressText\":\"Completado\",\"result\":{\"ok\":true,\"totalConNota\":1,\"rellenados\":1,\"sinNotaLocal\":0,\"noEncontrados\":[],\"multiplesColumnas\":false,\"maxColumnasDetectadas\":1,\"filasTablaDetectadas\":1,\"celdasActivadas\":0,\"modoPantalla\":\"FICHA_ALUMNO\",\"alumnoDetectadoEnFicha\":\"García López, Lucía\",\"notaEnFicha\":\"8,5\"}}"
+        """.trimIndent()
+        val fichaRes = SenecaWebAssistantHelper.parsearResultadoVolcado(rawFicha)
+        assertTrue(fichaRes.ok)
+        assertEquals(SenecaWebAssistantHelper.MODO_FICHA_ALUMNO, fichaRes.modoPantalla)
+        assertEquals("García López, Lucía", fichaRes.alumnoDetectadoEnFicha)
+        assertEquals("8,5", fichaRes.notaEnFicha)
+    }
 }

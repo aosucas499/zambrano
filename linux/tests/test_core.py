@@ -936,6 +936,89 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(diag.clickable_cells_count, 10)
         self.assertEqual(diag.rows_matched_students, 10)
 
+    def test_seneca_escaneo_columnas_navegacion_y_ficha_individual(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1 = criterios[0].codigo
+        act = ActividadEvaluacion(
+            nombre="Escucha 1",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1], alumnos)
+        al = alumnos[0]
+        self.db.guardar_calificaciones_alumno(al.nombreCompleto, act, {cod1: 9.0})
+        filas = seneca_assistant.construir_filas_volcado(
+            alumnos, act, [cod1], self.db.get_todas_notas_directo(), FormatoNotaSeneca.COMA
+        )
+
+        js_scan = seneca_assistant.generar_script_escaneo_columnas(
+            filas=filas,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=cod1,
+            criterios_actividad=[cod1],
+        )
+        self.assertIn("SCAN_COLUMNS", js_scan)
+        self.assertIn("scanSenecaScreen", js_scan)
+
+        js_open = seneca_assistant.generar_script_abrir_alumno(
+            filas=filas,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=cod1,
+            criterios_actividad=[cod1],
+            columna_indice=1,
+            nombre_alumno_objetivo=al.nombre_seneca,
+        )
+        self.assertIn("OPEN_STUDENT", js_open)
+        self.assertIn(al.nombre_seneca, js_open)
+
+        raw_scan = json.dumps({
+            "modoPantalla": seneca_assistant.MODO_NAVEGACION_ALUMNO,
+            "alumnosEnTabla": 21,
+            "alumnoDetectadoEnFicha": None,
+            "columnas": [
+                {
+                    "indice": 1,
+                    "titulo": "Situación de aprendizaje 1 · Escucha 1",
+                    "headerNorm": "situacion de aprendizaje 1 escucha 1",
+                    "tipo": "NAVEGACION",
+                    "coincideSugerido": True,
+                }
+            ],
+        })
+        scan = seneca_assistant.parsear_escaneo_pantalla(raw_scan)
+        self.assertIsNotNone(scan)
+        assert scan is not None
+        self.assertEqual(scan.modo_pantalla, seneca_assistant.MODO_NAVEGACION_ALUMNO)
+        self.assertEqual(scan.alumnos_en_tabla, 21)
+        self.assertEqual(len(scan.columnas), 1)
+        self.assertEqual(scan.columnas[0].titulo, "Situación de aprendizaje 1 · Escucha 1")
+        self.assertTrue(scan.columnas[0].coincide_sugerido)
+
+        raw_ficha = json.dumps({
+            "ok": True,
+            "totalConNota": 1,
+            "rellenados": 1,
+            "sinNotaLocal": 0,
+            "noEncontrados": [],
+            "multiplesColumnas": False,
+            "maxColumnasDetectadas": 1,
+            "filasTablaDetectadas": 1,
+            "celdasActivadas": 0,
+            "modoPantalla": seneca_assistant.MODO_FICHA_ALUMNO,
+            "alumnoDetectadoEnFicha": al.nombre_seneca,
+            "notaEnFicha": "9,0",
+        })
+        res_ficha = seneca_assistant.parsear_resultado_volcado(raw_ficha)
+        self.assertTrue(res_ficha.ok)
+        self.assertEqual(res_ficha.modo_pantalla, seneca_assistant.MODO_FICHA_ALUMNO)
+        self.assertEqual(res_ficha.alumno_detectado_en_ficha, al.nombre_seneca)
+        self.assertEqual(res_ficha.nota_en_ficha, "9,0")
+
 
 if __name__ == "__main__":
     unittest.main()

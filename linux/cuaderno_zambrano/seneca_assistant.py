@@ -10,6 +10,11 @@ URL_SENECA_PORTAL = "https://seneca.juntadeandalucia.es"
 URL_PORTAL_DOCENTE = "https://portaldocente.juntadeandalucia.es/portaldocente/"
 CRITERIO_TODOS = "__ALL__"
 
+MODO_MULTI_ALUMNO = "MULTI_ALUMNO"
+MODO_NAVEGACION_ALUMNO = "NAVEGACION_POR_ALUMNO"
+MODO_FICHA_ALUMNO = "FICHA_ALUMNO"
+MODO_NO_DETECTADO = "NO_DETECTADO"
+
 
 class FormatoNotaSeneca(str, Enum):
     COMA = "COMA"
@@ -44,6 +49,23 @@ class AlumnoNotaVolcado:
 
 
 @dataclass
+class SenecaColumnaDetectada:
+    indice: int
+    titulo: str
+    header_norm: str = ""
+    tipo: str = "EDITOR_CLIC"
+    coincide_sugerido: bool = False
+
+
+@dataclass
+class SenecaEscaneoPantalla:
+    modo_pantalla: str = MODO_NO_DETECTADO
+    columnas: list[SenecaColumnaDetectada] = field(default_factory=list)
+    alumnos_en_tabla: int = 0
+    alumno_detectado_en_ficha: str | None = None
+
+
+@dataclass
 class SenecaVolcadoResultado:
     ok: bool = False
     total_con_nota: int = 0
@@ -54,6 +76,10 @@ class SenecaVolcadoResultado:
     max_columnas_detectadas: int = 0
     filas_tabla_detectadas: int = 0
     celdas_activadas: int = 0
+    modo_pantalla: str = MODO_NO_DETECTADO
+    alumno_detectado_en_ficha: str | None = None
+    nota_en_ficha: str | None = None
+    columnas_detectadas: list[SenecaColumnaDetectada] = field(default_factory=list)
     mensaje_error: str = ""
 
 
@@ -77,6 +103,9 @@ class SenecaDiagnosticoResultado:
     rows_matched_students: int = 0
     open_inputs_count: int = 0
     clickable_cells_count: int = 0
+    modo_pantalla: str = MODO_NO_DETECTADO
+    alumno_detectado_en_ficha: str | None = None
+    columnas_detectadas: list[SenecaColumnaDetectada] = field(default_factory=list)
     headers_sample: list[str] = field(default_factory=list)
     unmatched_sample: list[str] = field(default_factory=list)
     summary_text: str = ""
@@ -152,6 +181,7 @@ def construir_payload_dict(
     criterios_actividad: list[str],
     columna_indice: int = 0,
     mostrar_toast_en_pagina: bool = False,
+    target_student_name: str = "",
 ) -> dict:
     return {
         "actividadNombre": actividad_nombre,
@@ -159,6 +189,7 @@ def construir_payload_dict(
         "criteriosActividad": list(criterios_actividad),
         "columnaIndice": int(columna_indice),
         "mostrarToastEnPagina": bool(mostrar_toast_en_pagina),
+        "targetStudentName": target_student_name,
         "alumnos": [
             {
                 "nombreSeneca": f.nombre_seneca,
@@ -189,6 +220,45 @@ def generar_script_volcado(
     )
     payload_json = json.dumps(payload, ensure_ascii=False)
     return _build_injector_script(payload_json, mode="FILL")
+
+
+def generar_script_escaneo_columnas(
+    filas: list[AlumnoNotaVolcado],
+    actividad_nombre: str,
+    criterio_seleccionado: str,
+    criterios_actividad: list[str],
+) -> str:
+    payload = construir_payload_dict(
+        filas=filas,
+        actividad_nombre=actividad_nombre,
+        criterio_seleccionado=criterio_seleccionado,
+        criterios_actividad=criterios_actividad,
+        columna_indice=0,
+        mostrar_toast_en_pagina=False,
+    )
+    payload_json = json.dumps(payload, ensure_ascii=False)
+    return _build_injector_script(payload_json, mode="SCAN_COLUMNS")
+
+
+def generar_script_abrir_alumno(
+    filas: list[AlumnoNotaVolcado],
+    actividad_nombre: str,
+    criterio_seleccionado: str,
+    criterios_actividad: list[str],
+    columna_indice: int,
+    nombre_alumno_objetivo: str,
+) -> str:
+    payload = construir_payload_dict(
+        filas=filas,
+        actividad_nombre=actividad_nombre,
+        criterio_seleccionado=criterio_seleccionado,
+        criterios_actividad=criterios_actividad,
+        columna_indice=columna_indice,
+        mostrar_toast_en_pagina=False,
+        target_student_name=nombre_alumno_objetivo,
+    )
+    payload_json = json.dumps(payload, ensure_ascii=False)
+    return _build_injector_script(payload_json, mode="OPEN_STUDENT")
 
 
 def generar_script_diagnostico(
@@ -228,7 +298,28 @@ def _parse_json_obj(raw_result: object) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _parse_columnas_list(raw_list: object) -> list[SenecaColumnaDetectada]:
+    if not isinstance(raw_list, list):
+        return []
+    out: list[SenecaColumnaDetectada] = []
+    for i, item in enumerate(raw_list):
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            SenecaColumnaDetectada(
+                indice=int(item.get("indice", i + 1)),
+                titulo=str(item.get("titulo") or f"Columna {i + 1}"),
+                header_norm=str(item.get("headerNorm") or ""),
+                tipo=str(item.get("tipo") or "EDITOR_CLIC"),
+                coincide_sugerido=bool(item.get("coincideSugerido", False)),
+            )
+        )
+    return out
+
+
 def _dict_to_resultado(data: dict) -> SenecaVolcadoResultado:
+    ficha_nom = str(data.get("alumnoDetectadoEnFicha") or "").strip() or None
+    ficha_nota = str(data.get("notaEnFicha") or "").strip() or None
     return SenecaVolcadoResultado(
         ok=bool(data.get("ok", False)),
         total_con_nota=int(data.get("totalConNota", 0)),
@@ -239,8 +330,28 @@ def _dict_to_resultado(data: dict) -> SenecaVolcadoResultado:
         max_columnas_detectadas=int(data.get("maxColumnasDetectadas", 0)),
         filas_tabla_detectadas=int(data.get("filasTablaDetectadas", 0)),
         celdas_activadas=int(data.get("celdasActivadas", 0)),
+        modo_pantalla=str(data.get("modoPantalla") or MODO_NO_DETECTADO),
+        alumno_detectado_en_ficha=ficha_nom,
+        nota_en_ficha=ficha_nota,
+        columnas_detectadas=_parse_columnas_list(data.get("columnasDetectadas")),
         mensaje_error=str(data.get("mensajeError") or ""),
     )
+
+
+def parsear_escaneo_pantalla(raw_result: object) -> SenecaEscaneoPantalla | None:
+    try:
+        data = _parse_json_obj(raw_result)
+        if data is None:
+            return None
+        ficha = str(data.get("alumnoDetectadoEnFicha") or "").strip() or None
+        return SenecaEscaneoPantalla(
+            modo_pantalla=str(data.get("modoPantalla") or MODO_NO_DETECTADO),
+            columnas=_parse_columnas_list(data.get("columnas")),
+            alumnos_en_tabla=int(data.get("alumnosEnTabla", 0)),
+            alumno_detectado_en_ficha=ficha,
+        )
+    except Exception:
+        return None
 
 
 def parsear_resultado_volcado(raw_result: object) -> SenecaVolcadoResultado:
@@ -294,6 +405,7 @@ def parsear_diagnostico(raw_result: object) -> SenecaDiagnosticoResultado:
                 ok=False,
                 summary_text="No se pudo obtener diagnóstico de la página actual.",
             )
+        ficha = str(data.get("alumnoDetectadoEnFicha") or "").strip() or None
         return SenecaDiagnosticoResultado(
             ok=bool(data.get("ok", False)),
             url=str(data.get("url") or ""),
@@ -303,6 +415,9 @@ def parsear_diagnostico(raw_result: object) -> SenecaDiagnosticoResultado:
             rows_matched_students=int(data.get("rowsMatchedStudents", 0)),
             open_inputs_count=int(data.get("openInputsCount", 0)),
             clickable_cells_count=int(data.get("clickableCellsCount", 0)),
+            modo_pantalla=str(data.get("modoPantalla") or MODO_NO_DETECTADO),
+            alumno_detectado_en_ficha=ficha,
+            columnas_detectadas=_parse_columnas_list(data.get("columnasDetectadas")),
             headers_sample=[str(x) for x in data.get("headersSample", [])],
             unmatched_sample=[str(x) for x in data.get("unmatchedSample", [])],
             summary_text=str(data.get("summaryText") or ""),
@@ -330,6 +445,12 @@ def _build_injector_script(payload_json: str, mode: str = "FILL") -> str:
         "    if (MODE === 'DIAGNOSE') {\n"
         "      return JSON.stringify(diagnoseSenecaDom(CFG));\n"
         "    }\n"
+        "    if (MODE === 'SCAN_COLUMNS') {\n"
+        "      return JSON.stringify(scanSenecaScreen(CFG));\n"
+        "    }\n"
+        "    if (MODE === 'OPEN_STUDENT') {\n"
+        "      return JSON.stringify(openStudentCellInGrid(CFG));\n"
+        "    }\n"
         "    var job = startVolcadoJob(CFG);\n"
         "    return JSON.stringify(job);\n"
         "  } catch (err) {\n"
@@ -344,6 +465,7 @@ def _build_injector_script(payload_json: str, mode: str = "FILL") -> str:
         "      maxColumnasDetectadas: 0,\n"
         "      filasTablaDetectadas: 0,\n"
         "      celdasActivadas: 0,\n"
+        "      modoPantalla: 'NO_DETECTADO',\n"
         "      mensajeError: String(err && err.message ? err.message : err)\n"
         "    });\n"
         "  }\n"
@@ -360,6 +482,9 @@ CORE_ENGINE_JS = r"""
           .replace(/[^a-z0-9\s]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim();
+      }
+      function cleanRawLabel(s) {
+        return String(s || '').replace(/\s+/g, ' ').trim();
       }
       function tokens(s) {
         return norm(s).split(' ').filter(function(t) { return t.length >= 2; });
@@ -417,6 +542,17 @@ CORE_ENGINE_JS = r"""
         walkWin(window);
         return { roots: roots, blockedFrames: blockedFrames };
       }
+      function isSearchOrFilterControl(el) {
+        if (!el) return false;
+        if ((el.getAttribute('type') || '').toLowerCase() === 'search') return true;
+        var meta = norm(
+          (el.getAttribute('placeholder') || '') + ' ' +
+          (el.getAttribute('aria-label') || '') + ' ' +
+          (el.getAttribute('name') || '') + ' ' +
+          (el.getAttribute('id') || '')
+        );
+        return meta.indexOf('busc') !== -1 || meta.indexOf('filtr') !== -1;
+      }
       function isEditableControl(el) {
         if (!el || el.disabled || el.readOnly) return false;
         var tag = (el.tagName || '').toLowerCase();
@@ -472,7 +608,7 @@ CORE_ENGINE_JS = r"""
         }
         return res;
       }
-      function buildTableHeaderCols(table) {
+      function buildTableHeaderInfo(table) {
         if (!table) return [];
         var headerRows = [];
         var thead = table.querySelector('thead');
@@ -486,42 +622,56 @@ CORE_ENGINE_JS = r"""
           var roleCols = table.querySelectorAll('[role="columnheader"]');
           var rc = [];
           for (var r = 0; r < roleCols.length; r++) {
-            rc.push(norm(roleCols[r].innerText || roleCols[r].textContent || ''));
+            var rawR = cleanRawLabel(roleCols[r].innerText || roleCols[r].textContent || '');
+            rc.push({ raw: rawR, norm: norm(rawR) });
           }
           return rc;
         }
-        var grid = [];
+        var gridRaw = [];
+        var gridNorm = [];
         for (var rIdx = 0; rIdx < headerRows.length; rIdx++) {
-          grid[rIdx] = grid[rIdx] || [];
+          gridRaw[rIdx] = gridRaw[rIdx] || [];
+          gridNorm[rIdx] = gridNorm[rIdx] || [];
           var cells = headerRows[rIdx].querySelectorAll('th, td');
           var col = 0;
           for (var c = 0; c < cells.length; c++) {
-            while (grid[rIdx][col] !== undefined) col++;
+            while (gridNorm[rIdx][col] !== undefined) col++;
             var cell = cells[c];
-            var txt = norm(cell.innerText || cell.textContent || cell.getAttribute('title') || cell.getAttribute('aria-label') || '');
+            var rawTxt = cleanRawLabel(cell.innerText || cell.textContent || cell.getAttribute('title') || cell.getAttribute('aria-label') || '');
+            var normTxt = norm(rawTxt);
             var rs = parseInt(cell.getAttribute('rowspan') || '1', 10) || 1;
             var cs = parseInt(cell.getAttribute('colspan') || '1', 10) || 1;
             for (var dr = 0; dr < rs; dr++) {
-              grid[rIdx + dr] = grid[rIdx + dr] || [];
+              gridRaw[rIdx + dr] = gridRaw[rIdx + dr] || [];
+              gridNorm[rIdx + dr] = gridNorm[rIdx + dr] || [];
               for (var dc = 0; dc < cs; dc++) {
-                grid[rIdx + dr][col + dc] = txt;
+                gridRaw[rIdx + dr][col + dc] = rawTxt;
+                gridNorm[rIdx + dr][col + dc] = normTxt;
               }
             }
             col += cs;
           }
         }
         var maxLen = 0;
-        for (var g = 0; g < grid.length; g++) {
-          if (grid[g] && grid[g].length > maxLen) maxLen = grid[g].length;
+        for (var g = 0; g < gridNorm.length; g++) {
+          if (gridNorm[g] && gridNorm[g].length > maxLen) maxLen = gridNorm[g].length;
         }
         var combined = [];
         for (var ci = 0; ci < maxLen; ci++) {
-          var parts = [];
-          for (var ri = 0; ri < grid.length; ri++) {
-            var val = grid[ri] && grid[ri][ci];
-            if (val && parts.indexOf(val) === -1) parts.push(val);
+          var partsRaw = [];
+          var partsNorm = [];
+          for (var ri = 0; ri < gridNorm.length; ri++) {
+            var valR = gridRaw[ri] && gridRaw[ri][ci];
+            var valN = gridNorm[ri] && gridNorm[ri][ci];
+            if (valN && partsNorm.indexOf(valN) === -1) {
+              partsNorm.push(valN);
+              partsRaw.push(valR);
+            }
           }
-          combined.push(parts.join(' ').trim());
+          combined.push({
+            raw: partsRaw.join(' · ').trim(),
+            norm: partsNorm.join(' ').trim()
+          });
         }
         return combined;
       }
@@ -538,6 +688,19 @@ CORE_ENGINE_JS = r"""
           if (compactH.indexOf(tail) !== -1) return true;
         }
         return false;
+      }
+      function headerMatchesActivity(headerNorm, actividadNombre) {
+        if (!headerNorm || !actividadNombre) return false;
+        var actNorm = norm(actividadNombre);
+        if (!actNorm) return false;
+        if (headerNorm.indexOf(actNorm) !== -1 || actNorm.indexOf(headerNorm) !== -1) return true;
+        var toks = actNorm.split(' ').filter(function(t) { return t.length >= 2 || /^\d+$/.test(t); });
+        if (toks.length === 0) return false;
+        var hits = 0;
+        for (var i = 0; i < toks.length; i++) {
+          if (headerNorm.indexOf(toks[i]) !== -1) hits++;
+        }
+        return hits === toks.length;
       }
       function collectAllRows(roots) {
         var list = [];
@@ -594,6 +757,43 @@ CORE_ENGINE_JS = r"""
         }
         return null;
       }
+      function isNonGradeHeader(hFull) {
+        return (
+          hFull.indexOf('observ') !== -1 ||
+          hFull.indexOf('coment') !== -1 ||
+          hFull.indexOf('anotac') !== -1 ||
+          hFull.indexOf('alumno') !== -1 ||
+          hFull.indexOf('apellid') !== -1 ||
+          hFull.indexOf('nombre') !== -1 ||
+          hFull.indexOf('nie') !== -1 ||
+          hFull.indexOf('foto') !== -1 ||
+          hFull.indexOf('avatar') !== -1 ||
+          hFull.indexOf('unidad') !== -1 ||
+          hFull.indexOf('grupo') !== -1 ||
+          hFull.indexOf('seguim') !== -1 ||
+          hFull.indexOf('asisten') !== -1 ||
+          hFull.indexOf('faltas') !== -1 ||
+          hFull.indexOf('retras') !== -1 ||
+          hFull.indexOf('justif') !== -1 ||
+          hFull.indexOf('accion') !== -1
+        );
+      }
+      function isExplicitNavigationCell(cell) {
+        if (!cell) return false;
+        if (cell.querySelector('.p-cell-editor, .ui-cell-editor, .p-editable-column, [contenteditable], input, select, textarea')) {
+          return false;
+        }
+        var link = cell.querySelector('a, [href], [role="link"]');
+        if (link) return true;
+        var oc = String(cell.getAttribute('onclick') || '');
+        if (/jsfcljs|PrimeFaces\.ab|Adf|location|submit|naveg|detalle|irA/i.test(oc)) return true;
+        var innerWithOc = cell.querySelector('[onclick]');
+        if (innerWithOc) {
+          var ioc = String(innerWithOc.getAttribute('onclick') || '');
+          if (/jsfcljs|PrimeFaces\.ab|Adf|location|submit|naveg|detalle|irA/i.test(ioc)) return true;
+        }
+        return false;
+      }
       function isIgnorableActionOrOrdinalCell(cell, cellRaw, al) {
         var nCell = norm(cellRaw);
         if (al && matchStudentInText(nCell, cellRaw, al)) return true;
@@ -609,37 +809,26 @@ CORE_ENGINE_JS = r"""
         return false;
       }
       function extractGradeCells(rowObj, al) {
-        var headerCols = buildTableHeaderCols(rowObj.table);
+        var headerInfo = buildTableHeaderInfo(rowObj.table);
         var cells = rowObj.cells;
         var list = [];
         var colCursor = 0;
         for (var i = 0; i < cells.length; i++) {
           var cell = cells[i];
           var cs = parseInt(cell.getAttribute('colspan') || '1', 10) || 1;
-          var hBase = colCursor < headerCols.length ? headerCols[colCursor] : '';
+          var hEntry = colCursor < headerInfo.length ? headerInfo[colCursor] : { raw: '', norm: '' };
           var raw = getRowText(cell);
           var ctrls = getEditableControls(cell);
-          var extraAttr = norm(
+          var extraRaw = cleanRawLabel(
             (cell.getAttribute('aria-label') || '') + ' ' +
             (cell.getAttribute('title') || '') + ' ' +
             (cell.getAttribute('data-title') || '') + ' ' +
             (cell.getAttribute('data-label') || '') + ' ' +
             (cell.getAttribute('data-field') || '')
           );
-          var hFull = (hBase + ' ' + extraAttr).trim();
-          var isTextObs = (
-            hFull.indexOf('observ') !== -1 ||
-            hFull.indexOf('coment') !== -1 ||
-            hFull.indexOf('anotac') !== -1 ||
-            hFull.indexOf('alumno') !== -1 ||
-            hFull.indexOf('apellid') !== -1 ||
-            hFull.indexOf('nombre') !== -1 ||
-            hFull.indexOf('nie') !== -1 ||
-            hFull.indexOf('foto') !== -1 ||
-            hFull.indexOf('avatar') !== -1 ||
-            hFull.indexOf('unidad') !== -1 ||
-            hFull.indexOf('grupo') !== -1
-          );
+          var extraNorm = norm(extraRaw);
+          var hFull = (hEntry.norm + ' ' + extraNorm).trim();
+          var hRawFull = (hEntry.raw || extraRaw || ('Columna ' + (list.length + 1))).trim();
           if (!isVisible(cell)) {
             colCursor += cs;
             continue;
@@ -654,22 +843,27 @@ CORE_ENGINE_JS = r"""
                 (cEl.getAttribute('id') || '')
               );
               var hItem = (hFull + ' ' + ctrlMeta).trim();
-              if (hItem.indexOf('observ') !== -1 || hItem.indexOf('coment') !== -1 || hItem.indexOf('busc') !== -1) continue;
+              if (hItem.indexOf('observ') !== -1 || hItem.indexOf('coment') !== -1 || hItem.indexOf('busc') !== -1 || hItem.indexOf('seguim') !== -1) continue;
               list.push({
                 cell: cell,
                 control: cEl,
                 headerNorm: hItem,
+                headerRaw: hRawFull,
                 colIndex: colCursor,
-                clickable: false
+                clickable: false,
+                navLike: false
               });
             }
-          } else if (!isTextObs && !isIgnorableActionOrOrdinalCell(cell, raw, al)) {
+          } else if (!isNonGradeHeader(hFull) && !isIgnorableActionOrOrdinalCell(cell, raw, al)) {
+            var navLike = isExplicitNavigationCell(cell);
             var looksGradeHeader = (
               hFull.indexOf('nota') !== -1 ||
               hFull.indexOf('calif') !== -1 ||
               hFull.indexOf('valor') !== -1 ||
               hFull.indexOf('punt') !== -1 ||
               hFull.indexOf('criter') !== -1 ||
+              hFull.indexOf('situacion') !== -1 ||
+              hFull.indexOf('actividad') !== -1 ||
               /\d/.test(hFull)
             );
             var hasEditorClass = Boolean(
@@ -677,13 +871,15 @@ CORE_ENGINE_JS = r"""
               (cell.className && /editable|calif|nota|grade|cell/i.test(String(cell.className)))
             );
             var looksEmptyOrNumeric = !raw.trim() || /^[-—–\s]+$/.test(raw.trim()) || /^\d{1,2}([.,]\d{1,2})?$/.test(raw.trim());
-            if (looksGradeHeader || hasEditorClass || looksEmptyOrNumeric) {
+            if (looksGradeHeader || hasEditorClass || looksEmptyOrNumeric || navLike) {
               list.push({
                 cell: cell,
                 control: null,
                 headerNorm: hFull,
+                headerRaw: hRawFull,
                 colIndex: colCursor,
-                clickable: true
+                clickable: true,
+                navLike: navLike
               });
             }
           }
@@ -700,6 +896,127 @@ CORE_ENGINE_JS = r"""
           if (fromPartner.length > 0) return fromPartner;
         }
         return [];
+      }
+      function buildDetectedColumnsList(sampleGradeCells, CFG) {
+        var cols = [];
+        for (var i = 0; i < sampleGradeCells.length; i++) {
+          var gc = sampleGradeCells[i];
+          var suggested = false;
+          if (CFG.criterioSeleccionado && CFG.criterioSeleccionado !== '__ALL__') {
+            suggested = headerMatchesCriterion(gc.headerNorm, CFG.criterioSeleccionado);
+          }
+          if (!suggested && CFG.actividadNombre) {
+            suggested = headerMatchesActivity(gc.headerNorm, CFG.actividadNombre);
+          }
+          cols.push({
+            indice: i + 1,
+            titulo: cleanRawLabel(gc.headerRaw || ('Columna ' + (i + 1))),
+            headerNorm: gc.headerNorm || '',
+            tipo: gc.control ? 'EDITABLE_ABIERTA' : (gc.navLike ? 'NAVEGACION' : 'EDITOR_CLIC'),
+            coincideSugerido: suggested
+          });
+        }
+        return cols;
+      }
+      function findSingleStudentOnPage(roots, alumnos) {
+        if (!alumnos || alumnos.length === 0) return null;
+        var bodyTexts = [];
+        for (var r = 0; r < roots.length; r++) {
+          var rootEl = roots[r].body || roots[r];
+          var rawT = getRowText(rootEl);
+          if (rawT) bodyTexts.push({ raw: rawT, norm: norm(rawT) });
+        }
+        var matched = [];
+        for (var a = 0; a < alumnos.length; a++) {
+          var al = alumnos[a];
+          for (var b = 0; b < bodyTexts.length; b++) {
+            if (matchStudentInText(bodyTexts[b].norm, bodyTexts[b].raw, al)) {
+              matched.push(al);
+              break;
+            }
+          }
+          if (matched.length > 1) return null;
+        }
+        return matched.length === 1 ? matched[0] : null;
+      }
+      function getControlContextText(ctrl) {
+        var parts = [];
+        var doc = ctrl.ownerDocument || document;
+        if (ctrl.id) {
+          try {
+            var lbl = doc.querySelector('label[for="' + ctrl.id + '"]');
+            if (lbl) parts.push(getRowText(lbl));
+          } catch (e) {}
+        }
+        parts.push(ctrl.getAttribute('aria-label') || '');
+        parts.push(ctrl.getAttribute('placeholder') || '');
+        parts.push(ctrl.getAttribute('title') || '');
+        parts.push(ctrl.getAttribute('name') || '');
+        var box = ctrl.closest('tr, .form-group, .mat-mdc-form-field, .p-field, .ui-g, li, [role="row"], td');
+        if (box) parts.push(getRowText(box));
+        return norm(parts.join(' '));
+      }
+      function scanSenecaScreen(CFG) {
+        var collected = collectRoots();
+        var allRows = collectAllRows(collected.roots);
+        var alumnos = Array.isArray(CFG.alumnos) ? CFG.alumnos : [];
+        var matchedStudents = 0;
+        var bestSampleCells = [];
+        var anyOpenControls = 0;
+        var anyExplicitNav = 0;
+        var anyClickable = 0;
+        for (var a = 0; a < alumnos.length; a++) {
+          var al = alumnos[a];
+          for (var r = 0; r < allRows.length; r++) {
+            if (matchStudentInText(allRows[r].normText, allRows[r].rawText, al)) {
+              matchedStudents++;
+              var gc = getStudentGradeCells(allRows[r], allRows, al);
+              if (gc.length > bestSampleCells.length) bestSampleCells = gc;
+              for (var k = 0; k < gc.length; k++) {
+                if (gc[k].control) anyOpenControls++;
+                else {
+                  anyClickable++;
+                  if (gc[k].navLike) anyExplicitNav++;
+                }
+              }
+              break;
+            }
+          }
+        }
+        var columnas = buildDetectedColumnsList(bestSampleCells, CFG);
+        var singleStudent = matchedStudents <= 1 ? findSingleStudentOnPage(collected.roots, alumnos) : null;
+        var pageEditControls = 0;
+        for (var rIdx = 0; rIdx < collected.roots.length; rIdx++) {
+          var ctrls = getEditableControls(collected.roots[rIdx]);
+          for (var ci = 0; ci < ctrls.length; ci++) {
+            if (!isSearchOrFilterControl(ctrls[ci])) pageEditControls++;
+          }
+        }
+        var modo = 'NO_DETECTADO';
+        if (matchedStudents >= 2) {
+          if (anyOpenControls === 0 && anyExplicitNav > 0 && anyExplicitNav >= anyClickable) {
+            modo = 'NAVEGACION_POR_ALUMNO';
+          } else if (anyOpenControls > 0 || anyClickable > 0) {
+            modo = 'MULTI_ALUMNO';
+          }
+        } else if (singleStudent && pageEditControls > 0) {
+          modo = 'FICHA_ALUMNO';
+        } else if (matchedStudents === 1 && (anyOpenControls > 0 || anyClickable > 0)) {
+          if (anyOpenControls === 0 && anyExplicitNav > 0) {
+            modo = pageEditControls > 0 ? 'FICHA_ALUMNO' : 'NAVEGACION_POR_ALUMNO';
+          } else {
+            modo = 'MULTI_ALUMNO';
+          }
+        }
+        return {
+          modoPantalla: modo,
+          columnas: columnas,
+          alumnosEnTabla: matchedStudents,
+          alumnoDetectadoEnFicha: singleStudent ? singleStudent.nombreSeneca : null,
+          _collected: collected,
+          _allRows: allRows,
+          _singleStudentObj: singleStudent
+        };
       }
       function pickSingleTarget(gradeCells, CFG) {
         if (!gradeCells || gradeCells.length === 0) return { target: null, ambiguous: false };
@@ -718,11 +1035,14 @@ CORE_ENGINE_JS = r"""
           }
         }
         if (CFG.actividadNombre) {
-          var actNorm = norm(CFG.actividadNombre);
+          var actMatches = [];
           for (var j = 0; j < gradeCells.length; j++) {
-            if (gradeCells[j].headerNorm && gradeCells[j].headerNorm.indexOf(actNorm) !== -1) {
-              return { target: gradeCells[j], ambiguous: false };
+            if (headerMatchesActivity(gradeCells[j].headerNorm, CFG.actividadNombre)) {
+              actMatches.push(gradeCells[j]);
             }
+          }
+          if (actMatches.length === 1) {
+            return { target: actMatches[0], ambiguous: false };
           }
         }
         var notaCandidates = gradeCells.filter(function(gc) {
@@ -816,17 +1136,6 @@ CORE_ENGINE_JS = r"""
         try { if (typeof target.click === 'function') target.click(); } catch (e) {}
         try { if (typeof target.focus === 'function') target.focus(); } catch (e) {}
       }
-      function isSearchOrFilterControl(el) {
-        if (!el) return false;
-        if ((el.getAttribute('type') || '').toLowerCase() === 'search') return true;
-        var meta = norm(
-          (el.getAttribute('placeholder') || '') + ' ' +
-          (el.getAttribute('aria-label') || '') + ' ' +
-          (el.getAttribute('name') || '') + ' ' +
-          (el.getAttribute('id') || '')
-        );
-        return meta.indexOf('busc') !== -1 || meta.indexOf('filtr') !== -1;
-      }
       function findSpawnedControl(cell, doc, beforeActive) {
         var inside = getEditableControls(cell);
         if (inside.length > 0) return inside[0];
@@ -912,9 +1221,125 @@ CORE_ENGINE_JS = r"""
           }
         } catch (e) {}
       }
+      function openStudentCellInGrid(CFG) {
+        var scan = scanSenecaScreen(CFG);
+        var allRows = scan._allRows;
+        var targetName = norm(CFG.targetStudentName || '');
+        var alumnos = Array.isArray(CFG.alumnos) ? CFG.alumnos : [];
+        var chosenAl = null;
+        for (var i = 0; i < alumnos.length; i++) {
+          if (!targetName || norm(alumnos[i].nombreSeneca) === targetName || norm(alumnos[i].nombreCompleto) === targetName) {
+            chosenAl = alumnos[i];
+            break;
+          }
+        }
+        if (!chosenAl) {
+          return { ok: false, mensajeError: 'No se encontró al alumno seleccionado en la lista.' };
+        }
+        var rowObj = null;
+        for (var r = 0; r < allRows.length; r++) {
+          if (matchStudentInText(allRows[r].normText, allRows[r].rawText, chosenAl)) {
+            rowObj = allRows[r];
+            break;
+          }
+        }
+        if (!rowObj) {
+          return { ok: false, mensajeError: 'No aparece ' + chosenAl.nombreSeneca + ' en la tabla actual.' };
+        }
+        var gradeCells = getStudentGradeCells(rowObj, allRows, chosenAl);
+        var picked = pickSingleTarget(gradeCells, CFG);
+        if (!picked.target) {
+          return { ok: false, mensajeError: 'Elige la columna concreta de la actividad antes de abrir la ficha.' };
+        }
+        var cell = picked.target.cell;
+        var linkOrTarget = cell.querySelector('a, [href], button, [role="link"], [onclick], span, div') || cell;
+        dispatchClickSequence(linkOrTarget, false);
+        return { ok: true, openedStudent: chosenAl.nombreSeneca };
+      }
+      function fillSingleStudentScreen(scan, CFG) {
+        var al = scan._singleStudentObj;
+        var notasMap = (al && al.notas) || {};
+        var isAll = CFG.criterioSeleccionado === '__ALL__';
+        var valSingle = isAll ? null : notasMap[CFG.criterioSeleccionado];
+        if (!isAll && !valSingle) {
+          return {
+            ok: false,
+            totalConNota: 0,
+            rellenados: 0,
+            sinNotaLocal: 1,
+            noEncontrados: [],
+            multiplesColumnas: false,
+            maxColumnasDetectadas: 0,
+            filasTablaDetectadas: 1,
+            celdasActivadas: 0,
+            modoPantalla: 'FICHA_ALUMNO',
+            alumnoDetectadoEnFicha: al.nombreSeneca,
+            columnasDetectadas: scan.columnas,
+            mensajeError: al.nombreSeneca + ' no tiene nota local para este criterio.'
+          };
+        }
+        var roots = scan._collected.roots;
+        var allCtrls = [];
+        for (var r = 0; r < roots.length; r++) {
+          var ctrls = getEditableControls(roots[r]);
+          for (var i = 0; i < ctrls.length; i++) {
+            var c = ctrls[i];
+            if (isSearchOrFilterControl(c)) continue;
+            var ctx = getControlContextText(c);
+            if (ctx.indexOf('observ') !== -1 || ctx.indexOf('coment') !== -1 || ctx.indexOf('anotac') !== -1) continue;
+            allCtrls.push({ control: c, ctx: ctx });
+          }
+        }
+        var targetCtrl = null;
+        if (allCtrls.length === 1) {
+          targetCtrl = allCtrls[0].control;
+        } else if (allCtrls.length > 1) {
+          for (var k = 0; k < allCtrls.length; k++) {
+            if (headerMatchesCriterion(allCtrls[k].ctx, CFG.criterioSeleccionado) ||
+                headerMatchesActivity(allCtrls[k].ctx, CFG.actividadNombre)) {
+              targetCtrl = allCtrls[k].control;
+              break;
+            }
+          }
+          if (!targetCtrl) {
+            var notaCtrls = allCtrls.filter(function(item) {
+              return item.ctx.indexOf('nota') !== -1 || item.ctx.indexOf('calif') !== -1;
+            });
+            if (notaCtrls.length === 1) targetCtrl = notaCtrls[0].control;
+          }
+        }
+        var notaToApply = valSingle;
+        if (isAll) {
+          var criteriosAct = Array.isArray(CFG.criteriosActividad) ? CFG.criteriosActividad : [];
+          for (var ci = 0; ci < criteriosAct.length; ci++) {
+            if (notasMap[criteriosAct[ci]]) { notaToApply = notasMap[criteriosAct[ci]]; break; }
+          }
+        }
+        var ok = Boolean(targetCtrl && notaToApply && applyControlValue(targetCtrl, notaToApply, targetCtrl.closest('td, .form-group, .p-field')));
+        if (ok && CFG.mostrarToastEnPagina) {
+          showPageToast('Cuaderno de Zambrano: ' + al.nombreSeneca + ' -> ' + notaToApply + '. Pulsa Guardar en Séneca.');
+        }
+        return {
+          ok: ok,
+          totalConNota: notaToApply ? 1 : 0,
+          rellenados: ok ? 1 : 0,
+          sinNotaLocal: notaToApply ? 0 : 1,
+          noEncontrados: ok ? [] : [al.nombreSeneca],
+          multiplesColumnas: !ok && allCtrls.length > 1,
+          maxColumnasDetectadas: allCtrls.length,
+          filasTablaDetectadas: 1,
+          celdasActivadas: 0,
+          modoPantalla: 'FICHA_ALUMNO',
+          alumnoDetectadoEnFicha: al.nombreSeneca,
+          notaEnFicha: notaToApply || null,
+          columnasDetectadas: scan.columnas,
+          mensajeError: ok ? null : ('Ficha de ' + al.nombreSeneca + ' detectada, pero no se identificó la casilla exacta de nota.')
+        };
+      }
       function diagnoseSenecaDom(CFG) {
-        var collected = collectRoots();
-        var allRows = collectAllRows(collected.roots);
+        var scan = scanSenecaScreen(CFG);
+        var collected = scan._collected;
+        var allRows = scan._allRows;
         var tablesSet = [];
         var openInputsCount = 0;
         var clickableCellsCount = 0;
@@ -922,10 +1347,10 @@ CORE_ENGINE_JS = r"""
         for (var i = 0; i < allRows.length; i++) {
           if (allRows[i].table && tablesSet.indexOf(allRows[i].table) === -1) {
             tablesSet.push(allRows[i].table);
-            var hCols = buildTableHeaderCols(allRows[i].table);
-            for (var hi = 0; hi < hCols.length; hi++) {
-              if (hCols[hi] && headersSample.indexOf(hCols[hi]) === -1 && headersSample.length < 15) {
-                headersSample.push(hCols[hi]);
+            var hInfo = buildTableHeaderInfo(allRows[i].table);
+            for (var hi = 0; hi < hInfo.length; hi++) {
+              if (hInfo[hi].norm && headersSample.indexOf(hInfo[hi].norm) === -1 && headersSample.length < 20) {
+                headersSample.push(hInfo[hi].norm);
               }
             }
           }
@@ -953,31 +1378,35 @@ CORE_ENGINE_JS = r"""
           }
         }
         var hint;
-        if (matchedStudents > 0 && clickableCellsCount > 0 && openInputsCount === 0) {
-          hint = 'Detectados ' + matchedStudents + ' alumnos en modo click-para-editar (' + clickableCellsCount + ' celdas clicables).';
+        if (scan.modoPantalla === 'NAVEGACION_POR_ALUMNO') {
+          hint = 'Tabla de resumen (' + matchedStudents + ' alumnos, ' + scan.columnas.length + ' columnas): las celdas abren la ficha individual del alumno al pulsar.';
+        } else if (scan.modoPantalla === 'FICHA_ALUMNO') {
+          hint = 'Ficha individual detectada para: ' + (scan.alumnoDetectadoEnFicha || '') + '.';
+        } else if (matchedStudents > 0 && clickableCellsCount > 0 && openInputsCount === 0) {
+          hint = 'Detectados ' + matchedStudents + ' alumnos en modo click-para-editar (' + clickableCellsCount + ' celdas).';
         } else if (matchedStudents > 0 && openInputsCount > 0) {
           hint = 'Detectados ' + matchedStudents + ' alumnos con ' + openInputsCount + ' casillas abiertas.';
-        } else if (matchedStudents > 0) {
-          hint = 'Alumnos detectados pero sin celdas de nota visibles en sus filas.';
         } else if (collected.blockedFrames > 0) {
           hint = 'Hay ' + collected.blockedFrames + ' iframe(s) bloqueados por origen distinto.';
         } else {
           hint = 'No se detectaron nombres del alumnado en las filas de esta pantalla.';
         }
+        var colsTxt = scan.columnas.map(function(c) { return c.indice + ': ' + c.titulo; }).join(' | ');
         var lines = [
           'URL: ' + String(window.location && window.location.href || ''),
+          'Modo detectado: ' + scan.modoPantalla,
           'Frames/Roots accesibles: ' + collected.roots.length + ' (bloqueados: ' + collected.blockedFrames + ')',
           'Tablas/Rejillas: ' + tablesSet.length + ' | Filas totales: ' + allRows.length,
           'Alumnos encontrados: ' + matchedStudents + '/' + CFG.alumnos.length,
           'Casillas abiertas: ' + openInputsCount + ' | Celdas clicables: ' + clickableCellsCount,
-          'Cabeceras: ' + (headersSample.length ? headersSample.join(' | ') : '(ninguna)'),
+          'Columnas de nota (' + scan.columnas.length + '): ' + (colsTxt || '(ninguna)'),
           'Diagnóstico: ' + hint
         ];
         if (unmatchedSample.length > 0) {
           lines.push('No encontrados (muestra): ' + unmatchedSample.join(', '));
         }
         return {
-          ok: matchedStudents > 0 && (openInputsCount + clickableCellsCount) > 0,
+          ok: scan.modoPantalla !== 'NO_DETECTADO',
           url: String(window.location && window.location.href || ''),
           docsCount: collected.roots.length,
           blockedFrames: collected.blockedFrames,
@@ -985,14 +1414,60 @@ CORE_ENGINE_JS = r"""
           rowsMatchedStudents: matchedStudents,
           openInputsCount: openInputsCount,
           clickableCellsCount: clickableCellsCount,
+          modoPantalla: scan.modoPantalla,
+          alumnoDetectadoEnFicha: scan.alumnoDetectadoEnFicha,
+          columnasDetectadas: scan.columnas,
           headersSample: headersSample,
           unmatchedSample: unmatchedSample,
           summaryText: lines.join('\n')
         };
       }
       function startVolcadoJob(CFG) {
-        var collected = collectRoots();
-        var allRows = collectAllRows(collected.roots);
+        var scan = scanSenecaScreen(CFG);
+        if (scan.modoPantalla === 'FICHA_ALUMNO') {
+          var singleRes = fillSingleStudentScreen(scan, CFG);
+          var singleState = {
+            id: Date.now() + '_single',
+            done: true,
+            processed: singleRes.rellenados,
+            total: singleRes.totalConNota,
+            rellenados: singleRes.rellenados,
+            celdasActivadas: 0,
+            progressText: 'Completado',
+            result: singleRes
+          };
+          window.__CZ_SENECA_JOB__ = singleState;
+          return singleState;
+        }
+        if (scan.modoPantalla === 'NAVEGACION_POR_ALUMNO') {
+          var navRes = {
+            ok: false,
+            totalConNota: CFG.alumnos.length,
+            rellenados: 0,
+            sinNotaLocal: 0,
+            noEncontrados: [],
+            multiplesColumnas: false,
+            maxColumnasDetectadas: scan.columnas.length,
+            filasTablaDetectadas: scan.alumnosEnTabla,
+            celdasActivadas: 0,
+            modoPantalla: 'NAVEGACION_POR_ALUMNO',
+            columnasDetectadas: scan.columnas
+          };
+          var navState = {
+            id: Date.now() + '_nav',
+            done: true,
+            processed: 0,
+            total: 0,
+            rellenados: 0,
+            celdasActivadas: 0,
+            progressText: 'Tabla de navegación detectada',
+            result: navRes
+          };
+          window.__CZ_SENECA_JOB__ = navState;
+          return navState;
+        }
+
+        var allRows = scan._allRows;
         var isAll = CFG.criterioSeleccionado === '__ALL__';
         var totalConNota = 0;
         var sinNotaLocal = 0;
@@ -1085,7 +1560,7 @@ CORE_ENGINE_JS = r"""
         };
         window.__CZ_SENECA_JOB__ = state;
 
-        function finishJob() {
+        function finishJob(forcedMode) {
           var result = {
             ok: state.rellenados > 0,
             totalConNota: totalConNota,
@@ -1095,16 +1570,20 @@ CORE_ENGINE_JS = r"""
             multiplesColumnas: multiplesColumnas,
             maxColumnasDetectadas: maxCols,
             filasTablaDetectadas: filasTablaDetectadas,
-            celdasActivadas: state.celdasActivadas
+            celdasActivadas: state.celdasActivadas,
+            modoPantalla: forcedMode || (filasTablaDetectadas > 0 ? 'MULTI_ALUMNO' : 'NO_DETECTADO'),
+            columnasDetectadas: scan.columnas
           };
           state.done = true;
           state.result = result;
           state.progressText = 'Completado';
           if (CFG.mostrarToastEnPagina) {
             showPageToast(
-              multiplesColumnas
-                ? ('Cuaderno de Zambrano: detectadas ' + maxCols + ' columnas. Elige el número de Columna destino.')
-                : ('Cuaderno de Zambrano: ' + result.rellenados + '/' + totalConNota + ' notas rellenadas. Revisa y pulsa Guardar en Séneca.')
+              result.modoPantalla === 'NAVEGACION_POR_ALUMNO'
+                ? 'Cuaderno de Zambrano: las celdas abren otra pantalla por alumno. Abre la ficha de un alumno para rellenarla.'
+                : (multiplesColumnas
+                    ? ('Cuaderno de Zambrano: detectadas ' + maxCols + ' columnas. Elige la columna destino por su nombre.')
+                    : ('Cuaderno de Zambrano: ' + result.rellenados + '/' + totalConNota + ' notas rellenadas. Revisa y pulsa Guardar en Séneca.'))
             );
           }
           return result;
@@ -1130,15 +1609,16 @@ CORE_ENGINE_JS = r"""
             else noEncontrados.push(tasks[ti].al.nombreSeneca);
             state.processed++;
           }
-          finishJob();
+          finishJob('MULTI_ALUMNO');
           return state;
         }
 
         var tIdx = 0;
+        var consecutiveClickMisses = 0;
         function processNextTask() {
           if (window.__CZ_SENECA_JOB__ !== state) return;
           if (tIdx >= tasks.length) {
-            finishJob();
+            finishJob('MULTI_ALUMNO');
             return;
           }
           var task = tasks[tIdx++];
@@ -1146,8 +1626,17 @@ CORE_ENGINE_JS = r"""
           var filledForStudent = false;
           function processNextOp() {
             if (oIdx >= task.ops.length) {
-              if (filledForStudent) state.rellenados++;
-              else noEncontrados.push(task.al.nombreSeneca);
+              if (filledForStudent) {
+                state.rellenados++;
+                consecutiveClickMisses = 0;
+              } else {
+                noEncontrados.push(task.al.nombreSeneca);
+                consecutiveClickMisses++;
+                if (state.rellenados === 0 && consecutiveClickMisses >= 2) {
+                  finishJob('NAVEGACION_POR_ALUMNO');
+                  return;
+                }
+              }
               state.processed++;
               state.progressText = 'Volcando ' + state.processed + '/' + state.total + ' alumnos...';
               if (CFG.mostrarToastEnPagina && (state.processed % 3 === 0 || state.processed === state.total)) {
