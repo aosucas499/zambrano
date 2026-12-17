@@ -50,6 +50,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
@@ -87,6 +89,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +104,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,8 +115,10 @@ import com.example.data.model.Alumno
 import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
 import com.example.util.FormatoNotaSeneca
+import com.example.util.SenecaDiagnosticoResultado
 import com.example.util.SenecaVolcadoResultado
 import com.example.util.SenecaWebAssistantHelper
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,6 +164,11 @@ fun SenecaWebAssistantDialog(
     var mostrarPreviewDialog by remember { mutableStateOf(false) }
     var mostrarNoEncontradosDialog by remember { mutableStateOf(false) }
     var resultadoVolcado by remember { mutableStateOf<SenecaVolcadoResultado?>(null) }
+    var jobVolcadoActivo by remember { mutableStateOf(false) }
+    var progresoVolcadoTexto by remember { mutableStateOf("") }
+    var diagnosticoResultado by remember { mutableStateOf<SenecaDiagnosticoResultado?>(null) }
+    var mostrarDiagnosticoDialog by remember { mutableStateOf(false) }
+    var ejecutandoDiagnostico by remember { mutableStateOf(false) }
 
     var urlTexto by remember { mutableStateOf(SenecaWebAssistantHelper.URL_SENECA_PORTAL) }
     var canGoBack by remember { mutableStateOf(false) }
@@ -202,8 +213,69 @@ fun SenecaWebAssistantDialog(
         }
     }
 
-    LaunchedEffect(actividadActual?.id, criterioSeleccionado) {
+    LaunchedEffect(actividadActual?.id, criterioSeleccionado, webViewSeed) {
         resultadoVolcado = null
+        jobVolcadoActivo = false
+        progresoVolcadoTexto = ""
+        diagnosticoResultado = null
+    }
+
+    LaunchedEffect(jobVolcadoActivo, webViewRef) {
+        if (!jobVolcadoActivo) return@LaunchedEffect
+        val wv = webViewRef
+        if (wv == null) {
+            jobVolcadoActivo = false
+            progresoVolcadoTexto = ""
+            return@LaunchedEffect
+        }
+        val startMs = System.currentTimeMillis()
+        while (jobVolcadoActivo) {
+            delay(180)
+            if (!jobVolcadoActivo) break
+            if (System.currentTimeMillis() - startMs > 30_000L) {
+                jobVolcadoActivo = false
+                progresoVolcadoTexto = ""
+                resultadoVolcado = SenecaVolcadoResultado(
+                    ok = false,
+                    mensajeError = "Tiempo de espera agotado activando las celdas en Séneca."
+                )
+                break
+            }
+            wv.evaluateJavascript(SenecaWebAssistantHelper.generarScriptEstadoVolcado()) { raw ->
+                if (!jobVolcadoActivo) return@evaluateJavascript
+                val state = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                if (state != null) {
+                    if (state.progressText.isNotBlank()) {
+                        progresoVolcadoTexto = state.progressText
+                    }
+                    if (state.done) {
+                        jobVolcadoActivo = false
+                        progresoVolcadoTexto = ""
+                        resultadoVolcado = state.result ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                    }
+                }
+            }
+        }
+    }
+
+    val ejecutarDiagnostico: () -> Unit = {
+        val act = actividadActual
+        val wv = webViewRef
+        if (act != null && wv != null && !ejecutandoDiagnostico) {
+            ejecutandoDiagnostico = true
+            val js = SenecaWebAssistantHelper.generarScriptDiagnostico(
+                filas = filasVolcado,
+                actividadNombre = act.nombre,
+                criterioSeleccionado = criterioSeleccionado,
+                criteriosActividad = criteriosActividad,
+                columnaIndice = columnaIndice
+            )
+            wv.evaluateJavascript(js) { raw ->
+                ejecutandoDiagnostico = false
+                diagnosticoResultado = SenecaWebAssistantHelper.parsearDiagnostico(raw)
+                mostrarDiagnosticoDialog = true
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -469,25 +541,30 @@ fun SenecaWebAssistantDialog(
                                 }
                             }
 
-                            // Resumen + acciones secundarias (Vista previa / Copiar columna / Copiar script)
-                            Row(
+                            // Resumen + acciones secundarias (Vista previa / Copiar columna / Copiar script / Diagnóstico)
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = "$conNotaCount / ${filasVolcado.size} alumnos con nota",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1f)
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     OutlinedButton(
                                         onClick = { mostrarPreviewDialog = true },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier
-                                            .height(34.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .height(36.dp)
                                             .testTag("btn_preview_notas_seneca")
                                     ) {
                                         Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -506,7 +583,8 @@ fun SenecaWebAssistantDialog(
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier
-                                            .height(34.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .height(36.dp)
                                             .testTag("btn_copiar_columna_seneca")
                                     ) {
                                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -528,12 +606,26 @@ fun SenecaWebAssistantDialog(
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier
-                                            .height(34.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .height(36.dp)
                                             .testTag("btn_copiar_script_seneca")
                                     ) {
                                         Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Script", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    OutlinedButton(
+                                        onClick = ejecutarDiagnostico,
+                                        enabled = actividadActual != null && webViewRef != null && !ejecutandoDiagnostico && !jobVolcadoActivo,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .height(36.dp)
+                                            .testTag("btn_diagnostico_seneca")
+                                    ) {
+                                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Diagnóstico", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -853,56 +945,88 @@ fun SenecaWebAssistantDialog(
                 }
             }
 
-            // --- 5. BANNER DE RESULTADO DEL ÚLTIMO VOLCADO ---
-            resultadoVolcado?.let { res ->
-                val esExito = res.ok && !res.multiplesColumnas && res.noEncontrados.isEmpty()
-                val bgColor = when {
-                    esExito -> MaterialTheme.colorScheme.primaryContainer
-                    res.rellenados > 0 -> MaterialTheme.colorScheme.tertiaryContainer
-                    else -> MaterialTheme.colorScheme.errorContainer
-                }
-                val fgColor = when {
-                    esExito -> MaterialTheme.colorScheme.onPrimaryContainer
-                    res.rellenados > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
-                    else -> MaterialTheme.colorScheme.onErrorContainer
-                }
+            // --- 5. PROGRESO O BANNER DE RESULTADO DEL ÚLTIMO VOLCADO ---
+            if (jobVolcadoActivo) {
                 Surface(
-                    color = bgColor,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = if (esExito) Icons.Default.CheckCircle else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = fgColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        val textoRes = when {
-                            res.mensajeError != null -> res.mensajeError
-                            res.multiplesColumnas ->
-                                "Detectadas ${res.maxColumnasDetectadas} columnas en la tabla. Selecciona el número de columna destino arriba y vuelve a volcar."
-                            res.filasTablaDetectadas == 0 ->
-                                "No se detectó tabla de notas editable en esta pantalla. Abre el Cuaderno de Clase o Calificación Criterial en Séneca."
-                            res.noEncontrados.isNotEmpty() ->
-                                "${res.rellenados}/${res.totalConNota} rellenados · ${res.noEncontrados.size} sin coincidencia."
-                            else ->
-                                "${res.rellenados}/${res.totalConNota} notas volcadas en verde. Revisa la tabla y pulsa Guardar en Séneca."
-                        }
                         Text(
-                            text = textoRes,
+                            text = progresoVolcadoTexto.ifBlank { "Activando celdas y volcando notas en Séneca..." },
                             style = MaterialTheme.typography.labelSmall,
-                            color = fgColor,
-                            modifier = Modifier.weight(1f)
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
-                        if (res.noEncontrados.isNotEmpty()) {
-                            TextButton(onClick = { mostrarNoEncontradosDialog = true }) {
-                                Text("Ver lista")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            } else {
+                resultadoVolcado?.let { res ->
+                    val esExito = res.ok && !res.multiplesColumnas && res.noEncontrados.isEmpty()
+                    val bgColor = when {
+                        esExito -> MaterialTheme.colorScheme.primaryContainer
+                        res.rellenados > 0 -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.errorContainer
+                    }
+                    val fgColor = when {
+                        esExito -> MaterialTheme.colorScheme.onPrimaryContainer
+                        res.rellenados > 0 -> MaterialTheme.colorScheme.onTertiaryContainer
+                        else -> MaterialTheme.colorScheme.onErrorContainer
+                    }
+                    Surface(
+                        color = bgColor,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (esExito) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = fgColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val clicadasTxt = if (res.celdasActivadas > 0) {
+                                " (${res.celdasActivadas} clicadas)"
+                            } else {
+                                ""
+                            }
+                            val textoRes = when {
+                                res.mensajeError != null -> res.mensajeError
+                                res.multiplesColumnas ->
+                                    "Detectadas ${res.maxColumnasDetectadas} columnas en la tabla. Selecciona el número de columna destino arriba y vuelve a volcar."
+                                res.filasTablaDetectadas == 0 ->
+                                    "No se detectó tabla de notas editable ni celdas clicables en esta pantalla. Pulsa Diagnóstico para ver qué detecta."
+                                res.noEncontrados.isNotEmpty() ->
+                                    "${res.rellenados}/${res.totalConNota} rellenados$clicadasTxt · ${res.noEncontrados.size} sin coincidencia."
+                                else ->
+                                    "${res.rellenados}/${res.totalConNota} notas volcadas en verde$clicadasTxt. Revisa la tabla y pulsa Guardar en Séneca."
+                            }
+                            Text(
+                                text = textoRes,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = fgColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (res.noEncontrados.isNotEmpty()) {
+                                TextButton(onClick = { mostrarNoEncontradosDialog = true }) {
+                                    Text("Ver lista")
+                                }
+                            }
+                            if (res.filasTablaDetectadas == 0 || !res.ok || res.mensajeError != null) {
+                                TextButton(onClick = ejecutarDiagnostico) {
+                                    Text("Diagnóstico")
+                                }
                             }
                         }
                     }
@@ -926,6 +1050,7 @@ fun SenecaWebAssistantDialog(
                         onClick = {
                             val act = actividadActual ?: return@Button
                             val wv = webViewRef ?: return@Button
+                            resultadoVolcado = null
                             val js = SenecaWebAssistantHelper.generarScriptVolcado(
                                 filas = filasVolcado,
                                 actividadNombre = act.nombre,
@@ -935,10 +1060,19 @@ fun SenecaWebAssistantDialog(
                                 mostrarToastEnPagina = false
                             )
                             wv.evaluateJavascript(js) { raw ->
-                                resultadoVolcado = SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                                val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                                if (jobState != null && !jobState.done) {
+                                    progresoVolcadoTexto = jobState.progressText
+                                    jobVolcadoActivo = true
+                                } else {
+                                    jobVolcadoActivo = false
+                                    progresoVolcadoTexto = ""
+                                    resultadoVolcado = jobState?.result
+                                        ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                                }
                             }
                         },
-                        enabled = actividadActual != null && conNotaCount > 0,
+                        enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .weight(1f)
@@ -948,7 +1082,7 @@ fun SenecaWebAssistantDialog(
                         Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Volcar notas en esta pantalla",
+                            text = if (jobVolcadoActivo) "Volcando notas..." else "Volcar notas en esta pantalla",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -957,6 +1091,56 @@ fun SenecaWebAssistantDialog(
                 }
             }
         }
+    }
+
+    // Diálogo de diagnóstico de pantalla Séneca
+    if (mostrarDiagnosticoDialog && diagnosticoResultado != null) {
+        val diag = diagnosticoResultado!!
+        AlertDialog(
+            onDismissRequest = { mostrarDiagnosticoDialog = false },
+            title = {
+                Text(
+                    "Diagnóstico de pantalla Séneca",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = diag.summaryText.ifBlank { "Sin detalles de diagnóstico." },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    copiarAlPortapapeles(context, "Diagnóstico Séneca", diag.summaryText)
+                    onMensaje("Diagnóstico copiado al portapapeles")
+                }) {
+                    Text("Copiar diagnóstico")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { mostrarDiagnosticoDialog = false }) {
+                    Text("Cerrar")
+                }
+            }
+        )
     }
 
     // Diálogo de vista previa de notas formateadas

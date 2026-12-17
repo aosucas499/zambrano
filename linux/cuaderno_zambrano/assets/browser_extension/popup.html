@@ -8,7 +8,7 @@
     body {
       margin: 0;
       padding: 14px;
-      width: 340px;
+      width: 360px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #F8FAFC;
       color: #0F172A;
@@ -49,12 +49,12 @@
     }
     .actions {
       display: flex;
-      gap: 8px;
+      gap: 6px;
     }
     button {
       border: none;
       border-radius: 8px;
-      padding: 10px 12px;
+      padding: 10px 10px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
@@ -89,6 +89,46 @@
     .result.ok { display: block; background: #DCFCE7; color: #166534; }
     .result.warn { display: block; background: #FEF3C7; color: #92400E; }
     .result.err { display: block; background: #FEE2E2; color: #991B1B; }
+    .result.info { display: block; background: #EFF6FF; color: #1D4ED8; }
+    .diag-panel {
+      display: none;
+      margin-top: 10px;
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .diag-panel.visible {
+      display: block;
+    }
+    .diag-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .diag-text {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #0F172A;
+      max-height: 180px;
+      overflow-y: auto;
+      background: #F8FAFC;
+      padding: 6px;
+      border-radius: 6px;
+      border: 1px solid #E2E8F0;
+    }
+    .btn-mini {
+      padding: 4px 8px;
+      font-size: 11px;
+      border-radius: 6px;
+    }
     .hint {
       margin-top: 8px;
       font-size: 11px;
@@ -108,11 +148,20 @@
   </div>
 
   <div class="actions">
-    <button id="btnVolcar" class="btn-primary" disabled>Volcar notas en esta pestaña</button>
+    <button id="btnVolcar" class="btn-primary" disabled>Volcar notas</button>
+    <button id="btnDiagnostico" class="btn-secondary" disabled title="Ver qué detecta en esta pestaña de Séneca">🩺 Diag.</button>
     <button id="btnRefrescar" class="btn-secondary" title="Recargar datos">↻</button>
   </div>
 
   <div id="resultBox" class="result"></div>
+
+  <div id="diagPanel" class="diag-panel">
+    <div class="diag-header">
+      <span>Diagnóstico de esta pestaña</span>
+      <button id="btnCopiarDiag" class="btn-secondary btn-mini">Copiar</button>
+    </div>
+    <pre id="diagText" class="diag-text"></pre>
+  </div>
 
   <div class="hint">
     Abre en Séneca la pantalla de evaluación de tu actividad/criterios y pulsa <b>Volcar notas</b>. Revisa las celdas marcadas en verde antes de guardar en Séneca.

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, Qt, QUrl
+from PySide6.QtCore import QObject, QTimer, Qt, QUrl
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSplitter,
@@ -36,6 +37,7 @@ from ..seneca_assistant import (
     URL_SENECA_PORTAL,
     AlumnoNotaVolcado,
     FormatoNotaSeneca,
+    SenecaDiagnosticoResultado,
     SenecaVolcadoResultado,
 )
 from ..seneca_bridge import SenecaBridgeServer
@@ -125,6 +127,11 @@ class SenecaAssistantDialog(QDialog):
         self._criterios_act_actual: list[str] = []
         self._ultimo_resultado: SenecaVolcadoResultado | None = None
         self._popup_dialogs: list[QDialog] = []
+        self._job_activo = False
+        self._poll_ticks = 0
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(180)
+        self._poll_timer.timeout.connect(self._poll_estado_volcado)
 
         self.bridge = SenecaBridgeServer()
         self._bridge_ok = self.bridge.start()
@@ -222,11 +229,20 @@ class SenecaAssistantDialog(QDialog):
         self.preview_table.setColumnWidth(1, 90)
         l_lay.addWidget(self.preview_table, 1)
 
+        row_volcar = QHBoxLayout()
+        row_volcar.setSpacing(6)
         self.btn_volcar = QPushButton("🚀 Volcar notas en esta pantalla")
         self.btn_volcar.setProperty("class", "primaryBtn")
         self.btn_volcar.setMinimumHeight(40)
         self.btn_volcar.clicked.connect(self._volcar_en_web)
-        l_lay.addWidget(self.btn_volcar)
+        self.btn_diagnostico = QPushButton("🩺 Diagnóstico")
+        self.btn_diagnostico.setProperty("class", "outlinedBtn")
+        self.btn_diagnostico.setMinimumHeight(40)
+        self.btn_diagnostico.setToolTip("Comprobar qué filas, casillas y celdas clicables detecta esta página de Séneca")
+        self.btn_diagnostico.clicked.connect(self._diagnosticar_en_web)
+        row_volcar.addWidget(self.btn_volcar, 1)
+        row_volcar.addWidget(self.btn_diagnostico)
+        l_lay.addLayout(row_volcar)
 
         self.lbl_estado_volcado = QLabel()
         self.lbl_estado_volcado.setWordWrap(True)
@@ -381,6 +397,7 @@ class SenecaAssistantDialog(QDialog):
 
         if self.web_view is None:
             self.btn_volcar.setEnabled(False)
+            self.btn_diagnostico.setEnabled(False)
             detalle = f"<p style='color:#64748B; font-size:12px;'>Detalle: {web_init_error}</p>" if web_init_error else ""
             lbl_no_web = QLabel(
                 "<h3>Motor web QtWebEngine no disponible en este entorno</h3>"
@@ -431,6 +448,7 @@ class SenecaAssistantDialog(QDialog):
         super().done(r)
 
     def _detener_servicios(self) -> None:
+        self._detener_poll_job()
         for popup in list(self._popup_dialogs):
             try:
                 popup.close()
@@ -438,6 +456,12 @@ class SenecaAssistantDialog(QDialog):
                 pass
         self._popup_dialogs.clear()
         self.bridge.stop()
+
+    def _detener_poll_job(self) -> None:
+        self._job_activo = False
+        self._poll_ticks = 0
+        if self._poll_timer.isActive():
+            self._poll_timer.stop()
 
     def _toggle_panel(self) -> None:
         visible = not self.left_panel.isVisible()
@@ -493,6 +517,7 @@ class SenecaAssistantDialog(QDialog):
             self.preview_table.setRowCount(0)
             self.lbl_resumen_notas.setText("No hay actividades en esta SdA.")
             self.btn_volcar.setEnabled(False)
+            self.btn_diagnostico.setEnabled(False)
             self.btn_copy_col.setEnabled(False)
             self.btn_copy_js.setEnabled(False)
             self._sincronizar_bridge()
@@ -515,7 +540,8 @@ class SenecaAssistantDialog(QDialog):
             con_nota = sum(1 for f in self._filas_actuales if f.notas_por_criterio.get(crit_sel))
 
         self.lbl_resumen_notas.setText(f"{con_nota} / {len(self._filas_actuales)} alumnos con nota lista")
-        self.btn_volcar.setEnabled((self.web_view is not None) and con_nota > 0)
+        self.btn_volcar.setEnabled((self.web_view is not None) and con_nota > 0 and not self._job_activo)
+        self.btn_diagnostico.setEnabled((self.web_view is not None) and not self._job_activo)
         self.btn_copy_col.setEnabled(bool(self._filas_actuales))
         self.btn_copy_js.setEnabled(con_nota > 0)
 
@@ -580,6 +606,8 @@ class SenecaAssistantDialog(QDialog):
     def _navegar_url(self) -> None:
         if not self.web_view:
             return
+        self._detener_poll_job()
+        self._restaurar_botones_volcado()
         self.error_banner.hide()
         raw = self.txt_url.text().strip()
         if not raw:
@@ -591,6 +619,8 @@ class SenecaAssistantDialog(QDialog):
     def _reintentar_carga(self) -> None:
         if not self.web_view:
             return
+        self._detener_poll_job()
+        self._restaurar_botones_volcado()
         self.error_banner.hide()
         self.web_view.reload()
 
@@ -615,6 +645,8 @@ class SenecaAssistantDialog(QDialog):
             self.error_banner.show()
 
     def _on_render_process_terminated(self, _status, exit_code: int) -> None:  # noqa: ANN001
+        self._detener_poll_job()
+        self._restaurar_botones_volcado()
         self.progress.hide()
         self.lbl_web_error.setText(
             f"El visor integrado se detuvo (código {exit_code}). Pulsa Reintentar o usa Abrir en navegador."
@@ -660,7 +692,7 @@ class SenecaAssistantDialog(QDialog):
 
     def _volcar_en_web(self) -> None:
         act = self._actividad_actual()
-        if not act or not self.web_view:
+        if not act or not self.web_view or self._job_activo:
             return
         crit_sel = str(self.cmb_criterio.currentData() or "")
         col_idx = int(self.cmb_columna.currentData() or 0)
@@ -672,10 +704,75 @@ class SenecaAssistantDialog(QDialog):
             columna_indice=col_idx,
             mostrar_toast_en_pagina=False,
         )
-        self.web_view.page().runJavaScript(js, self._on_js_volcado_result)
+        self.web_view.page().runJavaScript(js, self._on_js_volcado_inicio)
+
+    def _on_js_volcado_inicio(self, raw_result: object) -> None:
+        job = seneca_assistant.parsear_estado_job_volcado(raw_result)
+        if job is not None and not job.done:
+            self._job_activo = True
+            self._poll_ticks = 0
+            self.btn_volcar.setEnabled(False)
+            self.btn_volcar.setText("⏳ Volcando...")
+            self.btn_diagnostico.setEnabled(False)
+            self.lbl_estado_volcado.show()
+            self.lbl_estado_volcado.setStyleSheet("background:#EFF6FF; color:#1D4ED8; padding:8px; border-radius:6px;")
+            self.lbl_estado_volcado.setText(job.progress_text or "Activando celdas y rellenando notas...")
+            self._poll_timer.start()
+            return
+        if job is not None and job.result is not None:
+            self._mostrar_resultado_volcado(job.result)
+            return
+        self._on_js_volcado_result(raw_result)
+
+    def _poll_estado_volcado(self) -> None:
+        if not self._job_activo or not self.web_view:
+            self._detener_poll_job()
+            return
+        self._poll_ticks += 1
+        if self._poll_ticks > 170:
+            self._detener_poll_job()
+            self._restaurar_botones_volcado()
+            self._mostrar_resultado_volcado(
+                SenecaVolcadoResultado(
+                    ok=False,
+                    mensaje_error="Tiempo de espera agotado al activar las celdas en Séneca.",
+                )
+            )
+            return
+        js_poll = seneca_assistant.generar_script_estado_volcado()
+        self.web_view.page().runJavaScript(js_poll, self._on_js_poll_estado)
+
+    def _on_js_poll_estado(self, raw_result: object) -> None:
+        if not self._job_activo:
+            return
+        job = seneca_assistant.parsear_estado_job_volcado(raw_result)
+        if job is None:
+            return
+        if job.progress_text:
+            self.lbl_estado_volcado.setText(job.progress_text)
+        if job.done:
+            self._detener_poll_job()
+            self._restaurar_botones_volcado()
+            res = job.result if job.result is not None else seneca_assistant.parsear_resultado_volcado(raw_result)
+            self._mostrar_resultado_volcado(res)
+
+    def _restaurar_botones_volcado(self) -> None:
+        self.btn_volcar.setText("🚀 Volcar notas en esta pantalla")
+        act = self._actividad_actual()
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        if crit_sel == CRITERIO_TODOS:
+            con_nota = sum(1 for f in self._filas_actuales if any(f.notas_por_criterio.get(c) for c in self._criterios_act_actual))
+        else:
+            con_nota = sum(1 for f in self._filas_actuales if f.notas_por_criterio.get(crit_sel))
+        self.btn_volcar.setEnabled(self.web_view is not None and act is not None and con_nota > 0)
+        self.btn_diagnostico.setEnabled(self.web_view is not None and act is not None)
 
     def _on_js_volcado_result(self, raw_result: object) -> None:
+        self._restaurar_botones_volcado()
         res = seneca_assistant.parsear_resultado_volcado(raw_result)
+        self._mostrar_resultado_volcado(res)
+
+    def _mostrar_resultado_volcado(self, res: SenecaVolcadoResultado) -> None:
         self._ultimo_resultado = res
         self.lbl_estado_volcado.show()
 
@@ -695,31 +792,79 @@ class SenecaAssistantDialog(QDialog):
         if res.filas_tabla_detectadas == 0:
             self.lbl_estado_volcado.setStyleSheet("background:#FEE2E2; color:#991B1B; padding:8px; border-radius:6px;")
             self.lbl_estado_volcado.setText(
-                "No se detectó una tabla editable en esta página. Abre el Cuaderno de Clase / Calificación Criterial en Séneca."
+                "No se detectó tabla editable ni celdas clicables en esta pantalla. Pulsa '🩺 Diagnóstico' para ver qué detecta."
             )
             return
+
+        clicadas_txt = f" ({res.celdas_activadas} clicadas)" if res.celdas_activadas > 0 else ""
 
         if res.no_encontrados:
             faltan = ", ".join(res.no_encontrados[:5])
             extra = f" (+{len(res.no_encontrados) - 5} más)" if len(res.no_encontrados) > 5 else ""
             self.lbl_estado_volcado.setStyleSheet("background:#FEF3C7; color:#92400E; padding:8px; border-radius:6px;")
             self.lbl_estado_volcado.setText(
-                f"Volcadas {res.rellenados}/{res.total_con_nota} notas. "
+                f"Volcadas {res.rellenados}/{res.total_con_nota} notas{clicadas_txt}. "
                 f"Sin coincidencia ({len(res.no_encontrados)}): {faltan}{extra}."
             )
             QMessageBox.information(
                 self,
                 "Resumen del volcado",
-                f"Se rellenaron {res.rellenados} de {res.total_con_nota} notas.\n\n"
+                f"Se rellenaron {res.rellenados} de {res.total_con_nota} notas{clicadas_txt}.\n\n"
                 "Alumnado sin coincidencia automática:\n• " + "\n• ".join(res.no_encontrados),
             )
             return
 
         self.lbl_estado_volcado.setStyleSheet("background:#D1FAE5; color:#065F46; padding:8px; border-radius:6px; font-weight:600;")
         self.lbl_estado_volcado.setText(
-            f"✅ {res.rellenados}/{res.total_con_nota} notas volcadas en verde. Revisa y pulsa Guardar en Séneca."
+            f"✅ {res.rellenados}/{res.total_con_nota} notas volcadas en verde{clicadas_txt}. Revisa y pulsa Guardar en Séneca."
         )
         self.on_toast(f"{res.rellenados} notas volcadas en Séneca")
+
+    def _diagnosticar_en_web(self) -> None:
+        act = self._actividad_actual()
+        if not act or not self.web_view or self._job_activo:
+            return
+        crit_sel = str(self.cmb_criterio.currentData() or "")
+        col_idx = int(self.cmb_columna.currentData() or 0)
+        js = seneca_assistant.generar_script_diagnostico(
+            filas=self._filas_actuales,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=crit_sel,
+            criterios_actividad=self._criterios_act_actual,
+            columna_indice=col_idx,
+        )
+        self.web_view.page().runJavaScript(js, self._on_js_diagnostico_result)
+
+    def _on_js_diagnostico_result(self, raw_result: object) -> None:
+        diag: SenecaDiagnosticoResultado = seneca_assistant.parsear_diagnostico(raw_result)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Diagnóstico rápido de pantalla Séneca")
+        dlg.resize(620, 380)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(8)
+
+        txt = QPlainTextEdit()
+        txt.setReadOnly(True)
+        txt.setFont(QFont("Monospace", 9))
+        txt.setPlainText(diag.summary_text or "Sin datos de diagnóstico.")
+        lay.addWidget(txt, 1)
+
+        btns = QHBoxLayout()
+        btn_copy = QPushButton("📋 Copiar diagnóstico")
+        btn_copy.setProperty("class", "outlinedBtn")
+        btn_copy.clicked.connect(lambda: (
+            QGuiApplication.clipboard().setText(diag.summary_text),
+            self.on_toast("Diagnóstico copiado al portapapeles"),
+        ))
+        btn_close = QPushButton("Cerrar")
+        btn_close.setProperty("class", "primaryBtn")
+        btn_close.clicked.connect(dlg.accept)
+        btns.addStretch(1)
+        btns.addWidget(btn_copy)
+        btns.addWidget(btn_close)
+        lay.addLayout(btns)
+        dlg.exec()
 
     def _copiar_columna(self) -> None:
         crit_sel = str(self.cmb_criterio.currentData() or "")

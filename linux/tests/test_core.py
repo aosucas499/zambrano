@@ -842,6 +842,101 @@ class CoreTests(unittest.TestCase):
         todas = self.db.filtrar_actividades(acts, "Todos", "Todas", None)
         self.assertEqual([a.id for a in todas], [1, 2, 3, 4])
 
+    def test_seneca_diagnostico_y_estado_job_volcado(self) -> None:
+        self.db.inicializar_si_vacio()
+        alumnos = self.db.get_alumnos_evaluacion("3º Literatura Infantil")
+        criterios = self.db.get_criterios_filtrados("Lengua", "3º Literatura Infantil")
+        cod1 = criterios[0].codigo
+        act = ActividadEvaluacion(
+            nombre="Cuaderno Click",
+            area="Lengua",
+            curso="3º",
+            grupo="3º Literatura Infantil",
+            unidadSda="SA1",
+            criteriosCodigosJson=json.dumps([cod1]),
+        )
+        act.id = self.db.crear_actividad(act, [cod1], alumnos)
+        self.db.guardar_calificaciones_alumno(alumnos[0].nombreCompleto, act, {cod1: 8.5})
+        filas = seneca_assistant.construir_filas_volcado(
+            alumnos, act, [cod1], self.db.get_todas_notas_directo(), FormatoNotaSeneca.COMA
+        )
+
+        js_diag = seneca_assistant.generar_script_diagnostico(
+            filas=filas,
+            actividad_nombre=act.nombre,
+            criterio_seleccionado=cod1,
+            criterios_actividad=[cod1],
+        )
+        self.assertIn("diagnoseSenecaDom", js_diag)
+        self.assertIn("DIAGNOSE", js_diag)
+
+        js_poll = seneca_assistant.generar_script_estado_volcado()
+        self.assertIn("__CZ_SENECA_JOB__", js_poll)
+
+        job_running = seneca_assistant.parsear_estado_job_volcado(
+            json.dumps({
+                "done": False,
+                "processed": 3,
+                "total": 10,
+                "rellenados": 3,
+                "progressText": "Volcando 3/10 alumnos...",
+                "result": None,
+            })
+        )
+        self.assertIsNotNone(job_running)
+        assert job_running is not None
+        self.assertFalse(job_running.done)
+        self.assertEqual(job_running.processed, 3)
+
+        job_done_raw = json.dumps({
+            "done": True,
+            "processed": 10,
+            "total": 10,
+            "rellenados": 10,
+            "progressText": "Completado",
+            "result": {
+                "ok": True,
+                "totalConNota": 10,
+                "rellenados": 10,
+                "sinNotaLocal": 0,
+                "noEncontrados": [],
+                "multiplesColumnas": False,
+                "maxColumnasDetectadas": 1,
+                "filasTablaDetectadas": 10,
+                "celdasActivadas": 10,
+            },
+        })
+        job_done = seneca_assistant.parsear_estado_job_volcado(job_done_raw)
+        self.assertIsNotNone(job_done)
+        assert job_done is not None
+        self.assertTrue(job_done.done)
+        assert job_done.result is not None
+        self.assertEqual(job_done.result.celdas_activadas, 10)
+
+        res_wrapped = seneca_assistant.parsear_resultado_volcado(job_done_raw)
+        self.assertTrue(res_wrapped.ok)
+        self.assertEqual(res_wrapped.celdas_activadas, 10)
+
+        diag = seneca_assistant.parsear_diagnostico(
+            json.dumps({
+                "ok": True,
+                "url": "https://seneca.juntadeandalucia.es",
+                "docsCount": 2,
+                "blockedFrames": 0,
+                "tablesCount": 2,
+                "rowsMatchedStudents": 10,
+                "openInputsCount": 0,
+                "clickableCellsCount": 10,
+                "headersSample": ["alumno", "cuaderno click"],
+                "unmatchedSample": [],
+                "summaryText": "Detectados 10 alumnos en modo click-para-editar",
+            })
+        )
+        self.assertTrue(diag.ok)
+        self.assertEqual(diag.clickable_cells_count, 10)
+        self.assertEqual(diag.rows_matched_students, 10)
+
 
 if __name__ == "__main__":
     unittest.main()
+
