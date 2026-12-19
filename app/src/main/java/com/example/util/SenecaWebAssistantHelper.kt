@@ -52,6 +52,8 @@ data class SenecaVolcadoResultado(
     val notaEnFicha: String? = null,
     val puedeAvanzarEnFicha: Boolean = false,
     val esLoteFichas: Boolean = false,
+    val guardadoModalPulsado: Boolean = false,
+    val requiereConfirmacionTick: Boolean = false,
     val columnasDetectadas: List<SenecaColumnaDetectada> = emptyList(),
     val mensajeError: String? = null
 )
@@ -227,7 +229,8 @@ object SenecaWebAssistantHelper {
         criteriosActividad: List<String>,
         columnaIndice: Int,
         mostrarToastEnPagina: Boolean,
-        targetStudentName: String = ""
+        targetStudentName: String = "",
+        autoGuardarModal: Boolean = true
     ): String {
         val alumnosJson = JSONArray()
         filas.forEach { f ->
@@ -251,6 +254,7 @@ object SenecaWebAssistantHelper {
         config.put("columnaIndice", columnaIndice)
         config.put("mostrarToastEnPagina", mostrarToastEnPagina)
         config.put("targetStudentName", targetStudentName)
+        config.put("autoGuardarModal", autoGuardarModal)
         config.put("alumnos", alumnosJson)
         return config.toString()
     }
@@ -354,7 +358,8 @@ object SenecaWebAssistantHelper {
         criterioSeleccionado: String,
         criteriosActividad: List<String>,
         columnaIndice: Int = 0,
-        mostrarToastEnPagina: Boolean = false
+        mostrarToastEnPagina: Boolean = true,
+        autoGuardarModal: Boolean = true
     ): String {
         val payload = buildConfigJson(
             filas = filas,
@@ -362,7 +367,8 @@ object SenecaWebAssistantHelper {
             criterioSeleccionado = criterioSeleccionado,
             criteriosActividad = criteriosActividad,
             columnaIndice = columnaIndice,
-            mostrarToastEnPagina = mostrarToastEnPagina
+            mostrarToastEnPagina = mostrarToastEnPagina,
+            autoGuardarModal = autoGuardarModal
         )
         return buildInjectorScript(payload, mode = "AUTO_FILL_MODAL")
     }
@@ -437,6 +443,8 @@ object SenecaWebAssistantHelper {
             notaEnFicha = json.optString("notaEnFicha", "").ifBlank { null },
             puedeAvanzarEnFicha = json.optBoolean("puedeAvanzarEnFicha", false),
             esLoteFichas = json.optBoolean("esLoteFichas", false),
+            guardadoModalPulsado = json.optBoolean("guardadoModalPulsado", false),
+            requiereConfirmacionTick = json.optBoolean("requiereConfirmacionTick", false),
             columnasDetectadas = parseColumnasArray(json.optJSONArray("columnasDetectadas")),
             mensajeError = json.optString("mensajeError", "").ifBlank { null }
         )
@@ -941,6 +949,47 @@ object SenecaWebAssistantHelper {
           }
         }
         return bestNear || bestAny;
+      }
+      function getModalSearchScope(modalEl) {
+        if (!modalEl) return null;
+        var parentModal = modalEl.closest ? modalEl.closest('.modal-dialog, .modal-content, .ui-dialog, [role="dialog"], [id^="popup-dinamico-"]') : null;
+        return parentModal || modalEl;
+      }
+      function findModalSaveAndContinueButton(scopeEl) {
+        var candidates = [];
+        if (scopeEl) {
+          candidates.push(scopeEl);
+          var outer = getModalSearchScope(scopeEl);
+          if (outer && outer !== scopeEl) candidates.push(outer);
+        }
+        var excludeRe = /(^|\s)(salir|cerrar|cancel|cancelar|borr|borrar|limpiar|anterior|siguiente|prev|next|atras|back|descartar|close|delete|exit)(\s|$)/;
+        for (var c = 0; c < candidates.length; c++) {
+          var root = candidates[c];
+          if (!root || !root.querySelectorAll) continue;
+          var rawBtns = root.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]');
+          var saveAndContinue = [];
+          var plainSave = [];
+          for (var i = 0; i < rawBtns.length; i++) {
+            var btn = rawBtns[i];
+            if (!isVisible(btn) || isDisabledControlButton(btn)) continue;
+            var labelNorm = norm(
+              (btn.innerText || btn.textContent || btn.value || '') + ' ' +
+              (btn.getAttribute('aria-label') || '') + ' ' +
+              (btn.getAttribute('title') || '') + ' ' +
+              (btn.getAttribute('data-original-title') || '') + ' ' +
+              (btn.getAttribute('data-bs-original-title') || '')
+            );
+            if (!labelNorm || excludeRe.test(labelNorm)) continue;
+            if (labelNorm.indexOf('guardar y continuar') !== -1 || (labelNorm.indexOf('guardar') !== -1 && labelNorm.indexOf('continuar') !== -1)) {
+              saveAndContinue.push(btn);
+            } else if (/(^|\s)guardar(\s|$)/.test(labelNorm)) {
+              plainSave.push(btn);
+            }
+          }
+          if (saveAndContinue.length > 0) return saveAndContinue[saveAndContinue.length - 1];
+          if (plainSave.length === 1) return plainSave[0];
+        }
+        return null;
       }
       function countGradeControlsInScope(scopeEl, alumnos) {
         var ctrls = getEditableControls(scopeEl);
@@ -1830,17 +1879,21 @@ object SenecaWebAssistantHelper {
         }
         setTimeout(pollEditor, 40);
       }
-      function showPageToast(msg) {
+      function showPageToast(msg, isWarning) {
         try {
           var prev = document.getElementById('cz-seneca-toast');
           if (prev) prev.remove();
           var box = document.createElement('div');
           box.id = 'cz-seneca-toast';
-          box.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:999999;background:#0F172A;color:#F8FAFC;padding:12px 16px;border-radius:10px;font-family:sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.3);max-width:360px;';
+          var styleBg = isWarning
+            ? 'background:#92400E;color:#FEF3C7;border:2px solid #F59E0B;'
+            : 'background:#0F172A;color:#F8FAFC;';
+          var duration = isWarning ? 12000 : 7000;
+          box.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:999999;' + styleBg + 'padding:12px 16px;border-radius:10px;font-family:sans-serif;font-size:13px;font-weight:' + (isWarning ? '700' : '500') + ';box-shadow:0 8px 24px rgba(0,0,0,0.35);max-width:400px;line-height:1.4;';
           box.innerText = msg;
           if (document.body) {
             document.body.appendChild(box);
-            setTimeout(function() { if (box.parentNode) box.remove(); }, 7000);
+            setTimeout(function() { if (box.parentNode) box.remove(); }, duration);
           }
         } catch (e) {}
       }
@@ -2262,19 +2315,38 @@ object SenecaWebAssistantHelper {
         };
         window.__CZ_SENECA_JOB__ = state;
 
+        var autoGuardar = CFG.autoGuardarModal !== false;
         var seenKeys = {};
         var missingNames = [];
         var sinNotaCnt = 0;
         var lastErrorMsg = null;
         var lastStudentName = scan.alumnoDetectadoEnFicha || '';
+        var lastModalEl = scan._activeModalEl || null;
 
-        function finishAuto(extraErr, lastScan) {
+        function finishAuto(extraErr, lastScan, savedClicked, requireTick) {
           var curScan = lastScan || scanSenecaScreen(CFG);
           var finalErr = (state.rellenados === 0)
             ? (extraErr || lastErrorMsg || 'No se pudo rellenar ninguna nota en las fichas recorridas.')
             : null;
+          var tickWarn = Boolean(requireTick);
+          var guardPulsado = Boolean(savedClicked);
           if (CFG.mostrarToastEnPagina && state.rellenados > 0) {
-            showPageToast('Cuaderno de Zambrano: auto-volcadas ' + state.rellenados + ' fichas. Pulsa Guardar en Séneca.');
+            if (guardPulsado) {
+              showPageToast(
+                'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s) y «Guardar y continuar» pulsado. IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas.',
+                true
+              );
+            } else if (tickWarn) {
+              showPageToast(
+                'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). Pulsa «Guardar y continuar» y después el tick (✓) arriba a la derecha o no se guardarán las notas.',
+                true
+              );
+            } else {
+              showPageToast(
+                'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). Pulsa «Guardar y continuar» y después el tick (✓) arriba a la derecha.',
+                false
+              );
+            }
           }
           state.done = true;
           state.progressText = 'Completado';
@@ -2288,31 +2360,79 @@ object SenecaWebAssistantHelper {
             maxColumnasDetectadas: 0,
             filasTablaDetectadas: state.processed,
             celdasActivadas: 0,
-            modoPantalla: curScan.modoPantalla === 'FICHA_ALUMNO' ? 'FICHA_ALUMNO' : 'FICHA_ALUMNO',
-            alumnoDetectadoEnFicha: curScan.alumnoDetectadoEnFicha || lastStudentName || null,
+            modoPantalla: curScan.modoPantalla || 'NO_DETECTADO',
+            alumnoDetectadoEnFicha: curScan.modoPantalla === 'FICHA_ALUMNO'
+              ? (curScan.alumnoDetectadoEnFicha || lastStudentName || null)
+              : null,
             notaEnFicha: state.rellenados + '/' + state.processed + ' fichas',
             puedeAvanzarEnFicha: Boolean(curScan.puedeAvanzarEnFicha),
             esLoteFichas: true,
+            guardadoModalPulsado: guardPulsado,
+            requiereConfirmacionTick: tickWarn,
             columnasDetectadas: curScan.columnas || scan.columnas || [],
             mensajeError: finalErr
           };
         }
 
+        function saveModalAndFinish(sAtEnd) {
+          if (window.__CZ_SENECA_CANCEL__) {
+            finishAuto('Auto-volcado cancelado por el usuario.', sAtEnd, false, false);
+            return;
+          }
+          if (!autoGuardar || state.rellenados === 0) {
+            finishAuto(null, sAtEnd, false, false);
+            return;
+          }
+          var modalScope = (sAtEnd && sAtEnd._activeModalEl) || lastModalEl;
+          var saveBtn = findModalSaveAndContinueButton(modalScope);
+          if (!saveBtn) {
+            var collectedEnd = (sAtEnd && sAtEnd._collected) || collectRoots();
+            for (var ri = 0; ri < collectedEnd.roots.length; ri++) {
+              var dlg = collectedEnd.roots[ri].querySelector
+                ? collectedEnd.roots[ri].querySelector('[id^="popup-dinamico-"], .modal.show, .modal.in, .ui-dialog, [role="dialog"]')
+                : null;
+              if (dlg && isVisible(dlg)) {
+                saveBtn = findModalSaveAndContinueButton(dlg);
+                if (saveBtn) break;
+              }
+            }
+          }
+          if (!saveBtn) {
+            finishAuto(null, sAtEnd, false, true);
+            return;
+          }
+          state.progressText = 'Pulsando «Guardar y continuar»...';
+          dispatchClickSequence(saveBtn, false);
+          var closeElapsed = 0;
+          function pollModalClose() {
+            if (window.__CZ_SENECA_JOB__ !== state) return;
+            closeElapsed += 120;
+            var sAfter = scanSenecaScreen(CFG);
+            if (sAfter.modoPantalla !== 'FICHA_ALUMNO' || closeElapsed >= 1400) {
+              finishAuto(null, sAfter, true, true);
+              return;
+            }
+            setTimeout(pollModalClose, 120);
+          }
+          setTimeout(pollModalClose, 120);
+        }
+
         function stepAutoModal() {
           if (window.__CZ_SENECA_JOB__ !== state) return;
           if (window.__CZ_SENECA_CANCEL__) {
-            finishAuto('Auto-volcado cancelado por el usuario.', null);
+            finishAuto('Auto-volcado cancelado por el usuario.', null, false, false);
             return;
           }
           var sNow = scanSenecaScreen(CFG);
           if (sNow.modoPantalla !== 'FICHA_ALUMNO') {
-            finishAuto('La ficha modal se cerró durante el auto-volcado.', sNow);
+            finishAuto('La ficha modal se cerró durante el auto-volcado.', sNow, false, false);
             return;
           }
+          if (sNow._activeModalEl) lastModalEl = sNow._activeModalEl;
           var curName = sNow.alumnoDetectadoEnFicha || '';
           var curKey = norm(curName);
           if (curKey && seenKeys[curKey]) {
-            finishAuto(null, sNow);
+            saveModalAndFinish(sNow);
             return;
           }
           if (curKey) seenKeys[curKey] = true;
@@ -2329,24 +2449,19 @@ object SenecaWebAssistantHelper {
             if (curName) missingNames.push(curName);
             if (rOne.mensajeError) lastErrorMsg = rOne.mensajeError;
           }
-          state.progressText = 'Auto-volcando fichas: ' + state.processed +
+          state.progressText = 'Auto-volcando: ' + state.processed +
             (estTotal > 0 ? ('/' + estTotal) : '') +
             (curName ? (' · ' + curName) : '') +
             ' (' + state.rellenados + ' rellenadas)';
 
           if (window.__CZ_SENECA_CANCEL__) {
-            finishAuto('Auto-volcado cancelado por el usuario.', sNow);
+            finishAuto('Auto-volcado cancelado por el usuario.', sNow, false, false);
             return;
           }
 
           var nextBtn = sNow._nextBtn;
           if (!nextBtn || (estTotal > 0 && state.processed >= estTotal)) {
-            if (nextBtn && rOne.ok) {
-              dispatchClickSequence(nextBtn, false);
-              setTimeout(function() { finishAuto(null, null); }, 400);
-            } else {
-              finishAuto(null, sNow);
-            }
+            saveModalAndFinish(sNow);
             return;
           }
 
@@ -2355,7 +2470,7 @@ object SenecaWebAssistantHelper {
           function pollNextAuto() {
             if (window.__CZ_SENECA_JOB__ !== state) return;
             if (window.__CZ_SENECA_CANCEL__) {
-              finishAuto('Auto-volcado cancelado por el usuario.', null);
+              finishAuto('Auto-volcado cancelado por el usuario.', null, false, false);
               return;
             }
             waitElapsed += 120;
@@ -2364,18 +2479,18 @@ object SenecaWebAssistantHelper {
             var nextKey = norm(nextName);
             if (sCheck.modoPantalla === 'FICHA_ALUMNO' && nextKey && nextKey !== curKey) {
               if (seenKeys[nextKey]) {
-                finishAuto(null, sCheck);
+                saveModalAndFinish(sCheck);
                 return;
               }
               setTimeout(stepAutoModal, 250);
               return;
             }
             if (sCheck.modoPantalla !== 'FICHA_ALUMNO' && waitElapsed >= 600) {
-              finishAuto(null, sCheck);
+              finishAuto(null, sCheck, false, state.rellenados > 0);
               return;
             }
             if (waitElapsed >= 4500) {
-              finishAuto(null, sCheck);
+              saveModalAndFinish(sCheck);
               return;
             }
             setTimeout(pollNextAuto, 120);

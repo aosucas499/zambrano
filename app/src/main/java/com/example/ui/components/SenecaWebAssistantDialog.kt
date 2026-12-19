@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -184,6 +185,7 @@ fun SenecaWebAssistantDialog(
     var resultadoVolcado by remember { mutableStateOf<SenecaVolcadoResultado?>(null) }
     var jobVolcadoActivo by remember { mutableStateOf(false) }
     var progresoVolcadoTexto by remember { mutableStateOf("") }
+    var autoGuardarModal by remember { mutableStateOf(true) }
     var diagnosticoResultado by remember { mutableStateOf<SenecaDiagnosticoResultado?>(null) }
     var mostrarDiagnosticoDialog by remember { mutableStateOf(false) }
     var ejecutandoDiagnostico by remember { mutableStateOf(false) }
@@ -288,7 +290,7 @@ fun SenecaWebAssistantDialog(
         while (jobVolcadoActivo) {
             delay(180)
             if (!jobVolcadoActivo) break
-            if (System.currentTimeMillis() - startMs > 30_000L) {
+            if (System.currentTimeMillis() - startMs > 120_000L) {
                 jobVolcadoActivo = false
                 progresoVolcadoTexto = ""
                 resultadoVolcado = SenecaVolcadoResultado(
@@ -312,7 +314,16 @@ fun SenecaWebAssistantDialog(
                         if (parsedRes.columnasDetectadas.isNotEmpty()) {
                             columnasDetectadas = parsedRes.columnasDetectadas
                         }
-                        if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
+                        if (parsedRes.guardadoModalPulsado) {
+                            escaneoPantalla = SenecaEscaneoPantalla(
+                                modoPantalla = parsedRes.modoPantalla,
+                                columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
+                                alumnosEnTabla = parsedRes.filasTablaDetectadas,
+                                alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                                puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
+                            )
+                            onMensaje("¡Recuerda pulsar el tick (✓) arriba a la derecha en Séneca para guardar!")
+                        } else if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
                             escaneoPantalla = SenecaEscaneoPantalla(
                                 modoPantalla = parsedRes.modoPantalla,
                                 columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
@@ -322,6 +333,36 @@ fun SenecaWebAssistantDialog(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    val lanzarAutoVolcadoModal: () -> Unit = {
+        val act = actividadActual
+        val wv = webViewRef
+        if (act != null && wv != null && conNotaCount > 0 && !jobVolcadoActivo) {
+            resultadoVolcado = null
+            val js = SenecaWebAssistantHelper.generarScriptAutoModal(
+                filas = filasVolcado,
+                actividadNombre = act.nombre,
+                criterioSeleccionado = criterioSeleccionado,
+                criteriosActividad = criteriosActividad,
+                columnaIndice = columnaIndice,
+                mostrarToastEnPagina = true,
+                autoGuardarModal = autoGuardarModal
+            )
+            wv.evaluateJavascript(js) { raw ->
+                val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                if (jobState != null && !jobState.done) {
+                    progresoVolcadoTexto = jobState.progressText
+                    jobVolcadoActivo = true
+                } else {
+                    jobVolcadoActivo = false
+                    progresoVolcadoTexto = ""
+                    val parsedRes = jobState?.result
+                        ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                    resultadoVolcado = parsedRes
                 }
             }
         }
@@ -1281,100 +1322,159 @@ fun SenecaWebAssistantDialog(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Ficha abierta: ${alumnoFicha ?: "Alumno actual"}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (puedeAvanzar) {
-                                        "Avanza al siguiente alumno en la ficha y vuelca su nota"
-                                    } else {
-                                        "No hay botón '>' activo para avanzar al siguiente"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    val act = actividadActual ?: return@Button
-                                    val wv = webViewRef ?: return@Button
-                                    resultadoVolcado = null
-                                    val jsNext = SenecaWebAssistantHelper.generarScriptSiguienteYVolcar(
-                                        filas = filasVolcado,
-                                        actividadNombre = act.nombre,
-                                        criterioSeleccionado = criterioSeleccionado,
-                                        criteriosActividad = criteriosActividad,
-                                        columnaIndice = columnaIndice,
-                                        mostrarToastEnPagina = false
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Ficha abierta: ${alumnoFicha ?: "Alumno actual"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    wv.evaluateJavascript(jsNext) { raw ->
-                                        val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
-                                        if (jobState != null && !jobState.done) {
-                                            progresoVolcadoTexto = jobState.progressText
-                                            jobVolcadoActivo = true
+                                    Text(
+                                        text = if (puedeAvanzar) {
+                                            "Recorre la clase o avanza manualmente al siguiente alumno"
                                         } else {
-                                            jobVolcadoActivo = false
-                                            progresoVolcadoTexto = ""
-                                            val parsedRes = jobState?.result
-                                                ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
-                                            resultadoVolcado = parsedRes
-                                            if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
-                                                escaneoPantalla = SenecaEscaneoPantalla(
-                                                    modoPantalla = parsedRes.modoPantalla,
-                                                    columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
-                                                    alumnosEnTabla = parsedRes.filasTablaDetectadas,
-                                                    alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
-                                                    puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
-                                                )
+                                            "No hay botón '>' activo para avanzar al siguiente"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val act = actividadActual ?: return@Button
+                                        val wv = webViewRef ?: return@Button
+                                        resultadoVolcado = null
+                                        val jsNext = SenecaWebAssistantHelper.generarScriptSiguienteYVolcar(
+                                            filas = filasVolcado,
+                                            actividadNombre = act.nombre,
+                                            criterioSeleccionado = criterioSeleccionado,
+                                            criteriosActividad = criteriosActividad,
+                                            columnaIndice = columnaIndice,
+                                            mostrarToastEnPagina = false
+                                        )
+                                        wv.evaluateJavascript(jsNext) { raw ->
+                                            val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                                            if (jobState != null && !jobState.done) {
+                                                progresoVolcadoTexto = jobState.progressText
+                                                jobVolcadoActivo = true
+                                            } else {
+                                                jobVolcadoActivo = false
+                                                progresoVolcadoTexto = ""
+                                                val parsedRes = jobState?.result
+                                                    ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                                                resultadoVolcado = parsedRes
+                                                if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
+                                                    escaneoPantalla = SenecaEscaneoPantalla(
+                                                        modoPantalla = parsedRes.modoPantalla,
+                                                        columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
+                                                        alumnosEnTabla = parsedRes.filasTablaDetectadas,
+                                                        alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                                                        puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                                enabled = puedeAvanzar && actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("btn_siguiente_modal_seneca")
+                                    },
+                                    enabled = puedeAvanzar && actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_siguiente_modal_seneca")
+                                ) {
+                                    Text(
+                                        text = "Siguiente y volcar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Siguiente y volcar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                ) {
+                                    Checkbox(
+                                        checked = autoGuardarModal,
+                                        onCheckedChange = { autoGuardarModal = it },
+                                        modifier = Modifier.testTag("chk_autoguardar_modal_seneca")
+                                    )
+                                    Text(
+                                        text = "Guardar y continuar al terminar",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = lanzarAutoVolcadoModal,
+                                    enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_autovolcar_ficha_seneca")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Upload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Auto-volcar todos",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
                 }
                 resultadoVolcado?.let { res ->
-                    val esExito = res.ok && !res.multiplesColumnas && res.noEncontrados.isEmpty()
+                    val mostrarAvisoTick = res.requiereConfirmacionTick && res.rellenados > 0
+                    val esExito = res.ok && !res.multiplesColumnas && res.noEncontrados.isEmpty() && !mostrarAvisoTick
                     val bgColor = when {
+                        mostrarAvisoTick -> MaterialTheme.colorScheme.tertiaryContainer
                         esExito -> MaterialTheme.colorScheme.primaryContainer
                         res.rellenados > 0 || res.modoPantalla == SenecaWebAssistantHelper.MODO_NAVEGACION_ALUMNO -> MaterialTheme.colorScheme.tertiaryContainer
                         else -> MaterialTheme.colorScheme.errorContainer
                     }
                     val fgColor = when {
+                        mostrarAvisoTick -> MaterialTheme.colorScheme.onTertiaryContainer
                         esExito -> MaterialTheme.colorScheme.onPrimaryContainer
                         res.rellenados > 0 || res.modoPantalla == SenecaWebAssistantHelper.MODO_NAVEGACION_ALUMNO -> MaterialTheme.colorScheme.onTertiaryContainer
                         else -> MaterialTheme.colorScheme.onErrorContainer
@@ -1401,13 +1501,24 @@ fun SenecaWebAssistantDialog(
                             } else {
                                 ""
                             }
+                            val omitidosTxt = if (res.sinNotaLocal > 0) {
+                                " (${res.sinNotaLocal} sin nota local)"
+                            } else {
+                                ""
+                            }
                             val textoRes = when {
                                 res.mensajeError != null -> res.mensajeError
+                                res.esLoteFichas && res.guardadoModalPulsado && res.requiereConfirmacionTick ->
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt y «Guardar y continuar» pulsado. IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
+                                res.esLoteFichas && !res.guardadoModalPulsado && res.requiereConfirmacionTick ->
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt. Pulsa «Guardar y continuar» en esta ventana y después el tick (✓) arriba a la derecha o no se guardarán las notas."
+                                res.esLoteFichas && res.ok ->
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas rellenadas$omitidosTxt. Revisa y pulsa «Guardar y continuar», y luego el tick (✓) arriba a la derecha."
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_FICHA_ALUMNO && res.ok ->
                                     if (res.puedeAvanzarEnFicha) {
-                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa 'Siguiente y volcar' o Guardar en Séneca."
+                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa 'Siguiente y volcar', 'Auto-volcar todos' o «Guardar y continuar»."
                                     } else {
-                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa Guardar en Séneca y vuelve para el siguiente."
+                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa «Guardar y continuar» y luego el tick (✓) arriba a la derecha."
                                     }
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_NAVEGACION_ALUMNO ->
                                     "Esta tabla abre la ficha del alumno al pulsar. Elige columna arriba y usa 'Abrir', o entra en una ficha y pulsa Volcar."
@@ -1423,6 +1534,7 @@ fun SenecaWebAssistantDialog(
                             Text(
                                 text = textoRes,
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (mostrarAvisoTick) FontWeight.SemiBold else FontWeight.Normal,
                                 color = fgColor,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1530,32 +1642,7 @@ fun SenecaWebAssistantDialog(
                         }
 
                         Button(
-                            onClick = {
-                                val act = actividadActual ?: return@Button
-                                val wv = webViewRef ?: return@Button
-                                resultadoVolcado = null
-                                val js = SenecaWebAssistantHelper.generarScriptAutoModal(
-                                    filas = filasVolcado,
-                                    actividadNombre = act.nombre,
-                                    criterioSeleccionado = criterioSeleccionado,
-                                    criteriosActividad = criteriosActividad,
-                                    columnaIndice = columnaIndice,
-                                    mostrarToastEnPagina = false
-                                )
-                                wv.evaluateJavascript(js) { raw ->
-                                    val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
-                                    if (jobState != null && !jobState.done) {
-                                        progresoVolcadoTexto = jobState.progressText
-                                        jobVolcadoActivo = true
-                                    } else {
-                                        jobVolcadoActivo = false
-                                        progresoVolcadoTexto = ""
-                                        val parsedRes = jobState?.result
-                                            ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
-                                        resultadoVolcado = parsedRes
-                                    }
-                                }
-                            },
+                            onClick = lanzarAutoVolcadoModal,
                             enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
                             modifier = Modifier
@@ -1566,7 +1653,7 @@ fun SenecaWebAssistantDialog(
                             Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Auto-volcar fichas",
+                                text = "Auto-volcar todos",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

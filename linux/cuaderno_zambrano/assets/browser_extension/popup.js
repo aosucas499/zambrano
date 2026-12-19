@@ -22,10 +22,16 @@ const btnAbrirAlumno = document.getElementById("btnAbrirAlumno");
 const fichaModalBar = document.getElementById("fichaModalBar");
 const fichaModalText = document.getElementById("fichaModalText");
 const btnSiguienteModal = document.getElementById("btnSiguienteModal");
+const btnAutoVolcarModal = document.getElementById("btnAutoVolcarModal");
+const chkAutoGuardarModal = document.getElementById("chkAutoGuardarModal");
 const btnVolcar = document.getElementById("btnVolcar");
+const btnCancelarVolcado = document.getElementById("btnCancelarVolcado");
 const btnDiagnostico = document.getElementById("btnDiagnostico");
 const btnRefrescar = document.getElementById("btnRefrescar");
 const resultBox = document.getElementById("resultBox");
+let autoJobTimer = null;
+let autoJobActive = false;
+let autoJobTicks = 0;
 const diagPanel = document.getElementById("diagPanel");
 const diagText = document.getElementById("diagText");
 const btnCopiarDiag = document.getElementById("btnCopiarDiag");
@@ -113,10 +119,12 @@ function updateNavGuide() {
     navGuide.className = "nav-guide";
     fichaModalText.innerHTML =
       `<strong>Ficha abierta:</strong> ${escapeHtml(detectedStudentInFicha || "Alumno actual")}`;
-    btnSiguienteModal.disabled = !hasNextInModal;
+    btnSiguienteModal.disabled = !hasNextInModal || autoJobActive;
     btnSiguienteModal.title = hasNextInModal
       ? "Pulsa > en la ficha y rellena la nota del siguiente alumno"
       : "No hay botón siguiente (>) activo en esta ficha";
+    if (btnAutoVolcarModal) btnAutoVolcarModal.disabled = autoJobActive || conNota.length === 0;
+    if (chkAutoGuardarModal) chkAutoGuardarModal.disabled = autoJobActive;
     fichaModalBar.className = "nav-guide visible";
     return;
   }
@@ -169,6 +177,7 @@ async function escanearColumnasPestana() {
 }
 
 async function cargarPayload() {
+  stopAutoPoll();
   clearResult();
   clearDiagnostic();
   badgeEstado.className = "badge badge-err";
@@ -594,6 +603,47 @@ function ejecutarAccionEnFrame(REQ) {
         }
       }
       return bestNear || bestAny;
+    }
+    function getModalSearchScope(modalEl) {
+      if (!modalEl) return null;
+      var parentModal = modalEl.closest ? modalEl.closest('.modal-dialog, .modal-content, .ui-dialog, [role="dialog"], [id^="popup-dinamico-"]') : null;
+      return parentModal || modalEl;
+    }
+    function findModalSaveAndContinueButton(scopeEl) {
+      var candidates = [];
+      if (scopeEl) {
+        candidates.push(scopeEl);
+        var outer = getModalSearchScope(scopeEl);
+        if (outer && outer !== scopeEl) candidates.push(outer);
+      }
+      var excludeRe = /(^|\s)(salir|cerrar|cancel|cancelar|borr|borrar|limpiar|anterior|siguiente|prev|next|atras|back|descartar|close|delete|exit)(\s|$)/;
+      for (var c = 0; c < candidates.length; c++) {
+        var root = candidates[c];
+        if (!root || !root.querySelectorAll) continue;
+        var rawBtns = root.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]');
+        var saveAndContinue = [];
+        var plainSave = [];
+        for (var i = 0; i < rawBtns.length; i++) {
+          var btn = rawBtns[i];
+          if (!isVisible(btn) || isDisabledControlButton(btn)) continue;
+          var labelNorm = norm(
+            (btn.innerText || btn.textContent || btn.value || "") + " " +
+            (btn.getAttribute("aria-label") || "") + " " +
+            (btn.getAttribute("title") || "") + " " +
+            (btn.getAttribute("data-original-title") || "") + " " +
+            (btn.getAttribute("data-bs-original-title") || "")
+          );
+          if (!labelNorm || excludeRe.test(labelNorm)) continue;
+          if (labelNorm.indexOf("guardar y continuar") !== -1 || (labelNorm.indexOf("guardar") !== -1 && labelNorm.indexOf("continuar") !== -1)) {
+            saveAndContinue.push(btn);
+          } else if (/(^|\s)guardar(\s|$)/.test(labelNorm)) {
+            plainSave.push(btn);
+          }
+        }
+        if (saveAndContinue.length > 0) return saveAndContinue[saveAndContinue.length - 1];
+        if (plainSave.length === 1) return plainSave[0];
+      }
+      return null;
     }
     function countGradeControlsInScope(scopeEl, alumnos) {
       var ctrls = getEditableControls(scopeEl);
@@ -1478,20 +1528,25 @@ function ejecutarAccionEnFrame(REQ) {
       }
       setTimeout(pollEditor, 40);
     }
-    function showPageToast(msg) {
+    function showPageToast(msg, isWarning) {
       try {
         var prev = document.getElementById("cz-seneca-toast");
         if (prev) prev.remove();
         var box = document.createElement("div");
         box.id = "cz-seneca-toast";
+        var styleBg = isWarning
+          ? "background:#92400E;color:#FEF3C7;border:2px solid #F59E0B;"
+          : "background:#0F172A;color:#F8FAFC;";
+        var duration = isWarning ? 12000 : 7000;
         box.style.cssText =
-          "position:fixed;bottom:18px;right:18px;z-index:999999;background:#0F172A;color:#F8FAFC;" +
+          "position:fixed;bottom:18px;right:18px;z-index:999999;" + styleBg +
           "padding:12px 16px;border-radius:10px;font-family:sans-serif;font-size:13px;" +
-          "box-shadow:0 8px 24px rgba(0,0,0,0.3);max-width:360px;";
+          "font-weight:" + (isWarning ? "700" : "500") + ";" +
+          "box-shadow:0 8px 24px rgba(0,0,0,0.35);max-width:400px;line-height:1.4;";
         box.innerText = msg;
         if (document.body) {
           document.body.appendChild(box);
-          setTimeout(function () { if (box.parentNode) box.remove(); }, 7000);
+          setTimeout(function () { if (box.parentNode) box.remove(); }, duration);
         }
       } catch (e) {}
     }
@@ -1796,6 +1851,279 @@ function ejecutarAccionEnFrame(REQ) {
         }
         setTimeout(pollNext, 80);
       });
+    }
+
+    if (MODE === "POLL_JOB") {
+      return window.__CZ_SENECA_JOB__ || null;
+    }
+
+    if (MODE === "CANCEL_JOB") {
+      window.__CZ_SENECA_CANCEL__ = true;
+      if (window.__CZ_SENECA_JOB__ && !window.__CZ_SENECA_JOB__.done) {
+        window.__CZ_SENECA_JOB__.progressText = "Cancelando volcado...";
+      }
+      return { ok: true };
+    }
+
+    if (MODE === "AUTO_FILL_MODAL") {
+      var scanAuto = scanSenecaScreen(CFG);
+      if (scanAuto.modoPantalla !== "FICHA_ALUMNO") {
+        return {
+          done: true,
+          processed: 0,
+          total: 0,
+          rellenados: 0,
+          progressText: "Completado",
+          result: {
+            ok: false,
+            totalConNota: 0,
+            rellenados: 0,
+            sinNotaLocal: 0,
+            noEncontrados: [],
+            multiplesColumnas: false,
+            maxColumnasDetectadas: 0,
+            filasTablaDetectadas: 0,
+            celdasActivadas: 0,
+            modoPantalla: scanAuto.modoPantalla,
+            alumnoDetectadoEnFicha: scanAuto.alumnoDetectadoEnFicha,
+            puedeAvanzarEnFicha: Boolean(scanAuto.puedeAvanzarEnFicha),
+            esLoteFichas: true,
+            guardadoModalPulsado: false,
+            requiereConfirmacionTick: false,
+            columnasDetectadas: scanAuto.columnas,
+            mensajeError: "Abre primero la ficha modal del primer alumno en Séneca para usar el auto-volcado."
+          }
+        };
+      }
+      var alumnosArr = Array.isArray(CFG.alumnos) ? CFG.alumnos : [];
+      var isAllAuto = CFG.criterioSeleccionado === "__ALL__";
+      var critsAuto = Array.isArray(CFG.criteriosActividad) ? CFG.criteriosActividad : [];
+      var totalConNotaCfg = 0;
+      for (var ai = 0; ai < alumnosArr.length; ai++) {
+        var nMapA = alumnosArr[ai].notas || {};
+        if (isAllAuto) {
+          for (var cj = 0; cj < critsAuto.length; cj++) {
+            if (nMapA[critsAuto[cj]]) { totalConNotaCfg++; break; }
+          }
+        } else if (nMapA[CFG.criterioSeleccionado]) {
+          totalConNotaCfg++;
+        }
+      }
+      var selectOptsCount = 0;
+      try {
+        var selModalA = (scanAuto._activeModalEl && scanAuto._activeModalEl.querySelector("#selecbuscadoralumnado")) ||
+          document.getElementById("selecbuscadoralumnado");
+        if (selModalA && selModalA.options) {
+          for (var oi = 0; oi < selModalA.options.length; oi++) {
+            if (cleanRawLabel(selModalA.options[oi].text || selModalA.options[oi].label || "")) {
+              selectOptsCount++;
+            }
+          }
+        }
+      } catch (e) {}
+      var estTotal = selectOptsCount > 0 ? selectOptsCount : alumnosArr.length;
+      window.__CZ_SENECA_CANCEL__ = false;
+      var autoState = {
+        id: Date.now() + "_auto_modal",
+        done: false,
+        processed: 0,
+        total: estTotal,
+        rellenados: 0,
+        progressText: "Iniciando auto-volcado de fichas...",
+        result: null
+      };
+      window.__CZ_SENECA_JOB__ = autoState;
+
+      var autoGuardar = CFG.autoGuardarModal !== false;
+      var seenKeys = {};
+      var missingNames = [];
+      var sinNotaCnt = 0;
+      var lastErrorMsg = null;
+      var lastStudentName = scanAuto.alumnoDetectadoEnFicha || "";
+      var lastModalEl = scanAuto._activeModalEl || null;
+
+      function finishAuto(extraErr, lastScan, savedClicked, requireTick) {
+        var curScan = lastScan || scanSenecaScreen(CFG);
+        var finalErr = (autoState.rellenados === 0)
+          ? (extraErr || lastErrorMsg || "No se pudo rellenar ninguna nota en las fichas recorridas.")
+          : null;
+        var tickWarn = Boolean(requireTick);
+        var guardPulsado = Boolean(savedClicked);
+        if (CFG.mostrarToastEnPagina !== false && autoState.rellenados > 0) {
+          if (guardPulsado) {
+            showPageToast(
+              "Cuaderno de Zambrano: " + autoState.rellenados + " ficha(s) rellenada(s) y «Guardar y continuar» pulsado. IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas.",
+              true
+            );
+          } else if (tickWarn) {
+            showPageToast(
+              "Cuaderno de Zambrano: " + autoState.rellenados + " ficha(s) rellenada(s). Pulsa «Guardar y continuar» y después el tick (✓) arriba a la derecha o no se guardarán las notas.",
+              true
+            );
+          } else {
+            showPageToast(
+              "Cuaderno de Zambrano: " + autoState.rellenados + " ficha(s) rellenada(s). Pulsa «Guardar y continuar» y después el tick (✓) arriba a la derecha.",
+              false
+            );
+          }
+        }
+        autoState.done = true;
+        autoState.progressText = "Completado";
+        autoState.result = {
+          ok: autoState.rellenados > 0,
+          totalConNota: Math.max(autoState.rellenados, totalConNotaCfg),
+          rellenados: autoState.rellenados,
+          sinNotaLocal: sinNotaCnt,
+          noEncontrados: missingNames,
+          multiplesColumnas: false,
+          maxColumnasDetectadas: 0,
+          filasTablaDetectadas: autoState.processed,
+          celdasActivadas: 0,
+          modoPantalla: curScan.modoPantalla || "NO_DETECTADO",
+          alumnoDetectadoEnFicha: curScan.modoPantalla === "FICHA_ALUMNO"
+            ? (curScan.alumnoDetectadoEnFicha || lastStudentName || null)
+            : null,
+          notaEnFicha: autoState.rellenados + "/" + autoState.processed + " fichas",
+          puedeAvanzarEnFicha: Boolean(curScan.puedeAvanzarEnFicha),
+          esLoteFichas: true,
+          guardadoModalPulsado: guardPulsado,
+          requiereConfirmacionTick: tickWarn,
+          columnasDetectadas: curScan.columnas || scanAuto.columnas || [],
+          mensajeError: finalErr
+        };
+      }
+
+      function saveModalAndFinish(sAtEnd) {
+        if (window.__CZ_SENECA_CANCEL__) {
+          finishAuto("Auto-volcado cancelado por el usuario.", sAtEnd, false, false);
+          return;
+        }
+        if (!autoGuardar || autoState.rellenados === 0) {
+          finishAuto(null, sAtEnd, false, false);
+          return;
+        }
+        var modalScope = (sAtEnd && sAtEnd._activeModalEl) || lastModalEl;
+        var saveBtn = findModalSaveAndContinueButton(modalScope);
+        if (!saveBtn) {
+          var collectedEnd = (sAtEnd && sAtEnd._collected) || collectRoots();
+          for (var ri = 0; ri < collectedEnd.roots.length; ri++) {
+            var dlg = collectedEnd.roots[ri].querySelector
+              ? collectedEnd.roots[ri].querySelector('[id^="popup-dinamico-"], .modal.show, .modal.in, .ui-dialog, [role="dialog"]')
+              : null;
+            if (dlg && isVisible(dlg)) {
+              saveBtn = findModalSaveAndContinueButton(dlg);
+              if (saveBtn) break;
+            }
+          }
+        }
+        if (!saveBtn) {
+          finishAuto(null, sAtEnd, false, true);
+          return;
+        }
+        autoState.progressText = "Pulsando «Guardar y continuar»...";
+        dispatchClickSequence(saveBtn, false);
+        var closeElapsed = 0;
+        function pollModalClose() {
+          if (window.__CZ_SENECA_JOB__ !== autoState) return;
+          closeElapsed += 120;
+          var sAfter = scanSenecaScreen(CFG);
+          if (sAfter.modoPantalla !== "FICHA_ALUMNO" || closeElapsed >= 1400) {
+            finishAuto(null, sAfter, true, true);
+            return;
+          }
+          setTimeout(pollModalClose, 120);
+        }
+        setTimeout(pollModalClose, 120);
+      }
+
+      function stepAutoModal() {
+        if (window.__CZ_SENECA_JOB__ !== autoState) return;
+        if (window.__CZ_SENECA_CANCEL__) {
+          finishAuto("Auto-volcado cancelado por el usuario.", null, false, false);
+          return;
+        }
+        var sNow = scanSenecaScreen(CFG);
+        if (sNow.modoPantalla !== "FICHA_ALUMNO") {
+          finishAuto("La ficha modal se cerró durante el auto-volcado.", sNow, false, false);
+          return;
+        }
+        if (sNow._activeModalEl) lastModalEl = sNow._activeModalEl;
+        var curName = sNow.alumnoDetectadoEnFicha || "";
+        var curKey = norm(curName);
+        if (curKey && seenKeys[curKey]) {
+          saveModalAndFinish(sNow);
+          return;
+        }
+        if (curKey) seenKeys[curKey] = true;
+        if (curName) lastStudentName = curName;
+
+        var rOne = fillSingleStudentScreen(sNow, Object.assign({}, CFG, { mostrarToastEnPagina: false }));
+        autoState.processed++;
+        if (rOne.ok) {
+          autoState.rellenados++;
+        } else if (rOne.sinNotaLocal > 0) {
+          sinNotaCnt++;
+        } else {
+          if (curName) missingNames.push(curName);
+          if (rOne.mensajeError) lastErrorMsg = rOne.mensajeError;
+        }
+        autoState.progressText = "Auto-volcando: " + autoState.processed +
+          (estTotal > 0 ? ("/" + estTotal) : "") +
+          (curName ? (" · " + curName) : "") +
+          " (" + autoState.rellenados + " rellenadas)";
+
+        if (window.__CZ_SENECA_CANCEL__) {
+          finishAuto("Auto-volcado cancelado por el usuario.", sNow, false, false);
+          return;
+        }
+        var nextBtn = sNow._nextBtn;
+        if (!nextBtn || (estTotal > 0 && autoState.processed >= estTotal)) {
+          saveModalAndFinish(sNow);
+          return;
+        }
+        dispatchClickSequence(nextBtn, false);
+        var waitElapsed = 0;
+        function pollNextAuto() {
+          if (window.__CZ_SENECA_JOB__ !== autoState) return;
+          if (window.__CZ_SENECA_CANCEL__) {
+            finishAuto("Auto-volcado cancelado por el usuario.", null, false, false);
+            return;
+          }
+          waitElapsed += 120;
+          var sCheck = scanSenecaScreen(CFG);
+          var nextName = sCheck.alumnoDetectadoEnFicha || "";
+          var nextKey = norm(nextName);
+          if (sCheck.modoPantalla === "FICHA_ALUMNO" && nextKey && nextKey !== curKey) {
+            if (seenKeys[nextKey]) {
+              saveModalAndFinish(sCheck);
+              return;
+            }
+            setTimeout(stepAutoModal, 250);
+            return;
+          }
+          if (sCheck.modoPantalla !== "FICHA_ALUMNO" && waitElapsed >= 600) {
+            finishAuto(null, sCheck, false, autoState.rellenados > 0);
+            return;
+          }
+          if (waitElapsed >= 4500) {
+            saveModalAndFinish(sCheck);
+            return;
+          }
+          setTimeout(pollNextAuto, 120);
+        }
+        setTimeout(pollNextAuto, 120);
+      }
+
+      setTimeout(stepAutoModal, 80);
+      return {
+        id: autoState.id,
+        done: autoState.done,
+        processed: autoState.processed,
+        total: autoState.total,
+        rellenados: autoState.rellenados,
+        progressText: autoState.progressText,
+        result: autoState.result
+      };
     }
 
     if (MODE === "DIAGNOSE") {
@@ -2124,8 +2452,8 @@ function handleFichaModalResult(fichaRes) {
       "ok",
       `Ficha de ${fichaRes.alumnoDetectadoEnFicha || "alumno"} rellenada (${fichaRes.notaEnFicha || ""}). ` +
       (hasNextInModal
-        ? "Pulsa 'Siguiente ▶ y volcar' para el próximo alumno o Guardar en Séneca."
-        : "Pulsa Guardar en Séneca y vuelve para el siguiente.")
+        ? "Pulsa 'Siguiente ▶ y volcar', '⚡ Auto-volcar todos' o «Guardar y continuar»."
+        : "Pulsa «Guardar y continuar» y luego el tick (✓) arriba a la derecha.")
     );
   } else {
     showResult(
@@ -2133,6 +2461,140 @@ function handleFichaModalResult(fichaRes) {
       fichaRes.mensajeError || `Ficha de ${fichaRes.alumnoDetectadoEnFicha || "alumno"} detectada, sin coincidencia automática.`
     );
   }
+}
+
+function stopAutoPoll() {
+  if (autoJobTimer) {
+    clearInterval(autoJobTimer);
+    autoJobTimer = null;
+  }
+  autoJobActive = false;
+  if (btnCancelarVolcado) btnCancelarVolcado.style.display = "none";
+  if (btnVolcar) btnVolcar.style.display = "";
+  const alumnos = currentPayload && Array.isArray(currentPayload.alumnos) ? currentPayload.alumnos : [];
+  if (btnDiagnostico) btnDiagnostico.disabled = alumnos.length === 0;
+  if (btnVolcar) btnVolcar.disabled = !currentPayload || Number((currentMeta && currentMeta.conNota) || 0) === 0;
+  updateNavGuide();
+}
+
+function handleAutoLoteResult(res) {
+  if (!res) {
+    showResult("err", "No se recibió respuesta del auto-volcado.");
+    return;
+  }
+  if (res.guardadoModalPulsado || res.modoPantalla) {
+    detectedMode = res.modoPantalla || "NO_DETECTADO";
+    detectedStudentInFicha = res.modoPantalla === "FICHA_ALUMNO" ? (res.alumnoDetectadoEnFicha || null) : null;
+    hasNextInModal = Boolean(res.puedeAvanzarEnFicha);
+    updateNavGuide();
+  }
+  if (res.mensajeError) {
+    showResult("err", res.mensajeError);
+    return;
+  }
+  const omitTxt = res.sinNotaLocal > 0 ? ` (${res.sinNotaLocal} sin nota local)` : "";
+  if (res.guardadoModalPulsado && res.requiereConfirmacionTick) {
+    showResult(
+      "warn",
+      `⚠️ ${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas${omitTxt} y «Guardar y continuar» pulsado. IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas.`
+    );
+    return;
+  }
+  if (res.requiereConfirmacionTick) {
+    showResult(
+      "warn",
+      `⚠️ ${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas${omitTxt}. Pulsa «Guardar y continuar» en esta ventana y después el tick (✓) arriba a la derecha o no se guardarán las notas.`
+    );
+    return;
+  }
+  showResult(
+    "ok",
+    `✅ ${res.rellenados}/${res.filasTablaDetectadas} fichas rellenadas${omitTxt}. Revisa, pulsa «Guardar y continuar» y luego el tick (✓) arriba a la derecha.`
+  );
+}
+
+async function autoVolcarEnModal() {
+  if (!currentPayload || autoJobActive) return;
+  clearResult();
+  autoJobActive = true;
+  autoJobTicks = 0;
+  btnVolcar.style.display = "none";
+  btnCancelarVolcado.style.display = "";
+  btnDiagnostico.disabled = true;
+  updateNavGuide();
+  showResult("info", "Iniciando auto-volcado de fichas...");
+  try {
+    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab || !tab.id) {
+      stopAutoPoll();
+      showResult("err", "No se encontró ninguna pestaña activa.");
+      return;
+    }
+    const cfgAuto = Object.assign({}, currentPayload, {
+      columnaIndice: getSelectedColumnIndex(),
+      autoGuardarModal: chkAutoGuardarModal ? Boolean(chkAutoGuardarModal.checked) : true,
+      mostrarToastEnPagina: true
+    });
+    const injected = await ext.scripting.executeScript({
+      target: { tabId: tab.id, allFrames: true },
+      func: ejecutarAccionEnFrame,
+      args: [{ mode: "AUTO_FILL_MODAL", cfg: cfgAuto }]
+    });
+    const states = (injected || []).map((r) => r && r.result).filter(Boolean);
+    const activeState = states.find((s) => s.done === false);
+    if (!activeState) {
+      const doneBest = states.find((s) => s.result && s.result.esLoteFichas) || states[0];
+      stopAutoPoll();
+      handleAutoLoteResult(doneBest && doneBest.result ? doneBest.result : doneBest);
+      return;
+    }
+    showResult("info", activeState.progressText || "Auto-volcando fichas...");
+    autoJobTimer = setInterval(async () => {
+      if (!autoJobActive) return;
+      autoJobTicks++;
+      if (autoJobTicks > 600) {
+        stopAutoPoll();
+        showResult("err", "Tiempo de espera agotado durante el auto-volcado.");
+        return;
+      }
+      try {
+        const polled = await ext.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          func: ejecutarAccionEnFrame,
+          args: [{ mode: "POLL_JOB", cfg: {} }]
+        });
+        const jobs = (polled || []).map((r) => r && r.result).filter(Boolean);
+        const targetJob = jobs.find((j) => j.id === activeState.id) || jobs[0];
+        if (!targetJob) return;
+        if (targetJob.progressText && !targetJob.done) {
+          showResult("info", targetJob.progressText);
+        }
+        if (targetJob.done) {
+          stopAutoPoll();
+          handleAutoLoteResult(targetJob.result);
+        }
+      } catch (e) {}
+    }, 200);
+  } catch (err) {
+    stopAutoPoll();
+    showResult("err", `Error en auto-volcado: ${err && err.message ? err.message : err}`);
+  }
+}
+
+async function cancelarVolcadoActivo() {
+  try {
+    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (tab && tab.id) {
+      await ext.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: ejecutarAccionEnFrame,
+        args: [{ mode: "CANCEL_JOB", cfg: {} }]
+      });
+    }
+    showResult("info", "Cancelando volcado...");
+  } catch (e) {}
 }
 
 async function volcarEnPestanaActiva() {
@@ -2396,6 +2858,8 @@ btnNextAlumno.addEventListener("click", () => {
 });
 btnAbrirAlumno.addEventListener("click", abrirAlumnoActualEnPestana);
 btnSiguienteModal.addEventListener("click", siguienteYVolcarEnModal);
+if (btnAutoVolcarModal) btnAutoVolcarModal.addEventListener("click", autoVolcarEnModal);
+if (btnCancelarVolcado) btnCancelarVolcado.addEventListener("click", cancelarVolcadoActivo);
 btnRefrescar.addEventListener("click", cargarPayload);
 btnVolcar.addEventListener("click", volcarEnPestanaActiva);
 btnDiagnostico.addEventListener("click", diagnosticarPestanaActiva);

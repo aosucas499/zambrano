@@ -1186,6 +1186,84 @@ class CoreTests(unittest.TestCase):
             ):
                 self.assertIn(token, src, msg=f"Falta '{token}' en {label}")
 
+    def test_seneca_autovolcar_guardar_y_aviso_tick(self) -> None:
+        from pathlib import Path
+
+        ext_js = (
+            Path(__file__).resolve().parents[1]
+            / "cuaderno_zambrano"
+            / "assets"
+            / "browser_extension"
+            / "popup.js"
+        ).read_text(encoding="utf-8")
+        ext_html = (
+            Path(__file__).resolve().parents[1]
+            / "cuaderno_zambrano"
+            / "assets"
+            / "browser_extension"
+            / "popup.html"
+        ).read_text(encoding="utf-8")
+
+        for label, src in (("linux", seneca_assistant.CORE_ENGINE_JS), ("extension", ext_js)):
+            for token in (
+                "findModalSaveAndContinueButton",
+                "guardar y continuar",
+                "guardadoModalPulsado",
+                "requiereConfirmacionTick",
+                "tick (✓)",
+                "__CZ_SENECA_CANCEL__",
+                "autoGuardarModal",
+            ):
+                self.assertIn(token, src, msg=f"Falta '{token}' en {label}")
+
+        self.assertIn("btnAutoVolcarModal", ext_html)
+        self.assertIn("chkAutoGuardarModal", ext_html)
+        self.assertIn("btnCancelarVolcado", ext_html)
+
+        js_auto = seneca_assistant.generar_script_auto_modal(
+            filas=[],
+            actividad_nombre="Actividad 1",
+            criterio_seleccionado="1.4.a",
+            criterios_actividad=["1.4.a"],
+            auto_guardar_modal=True,
+        )
+        self.assertIn("AUTO_FILL_MODAL", js_auto)
+        self.assertIn('"autoGuardarModal": true', js_auto)
+
+        js_cancel = seneca_assistant.generar_script_cancelar_volcado()
+        self.assertIn("__CZ_SENECA_CANCEL__", js_cancel)
+
+        raw_done = json.dumps({
+            "done": True,
+            "processed": 3,
+            "total": 3,
+            "rellenados": 2,
+            "progressText": "Completado",
+            "result": {
+                "ok": True,
+                "totalConNota": 2,
+                "rellenados": 2,
+                "sinNotaLocal": 1,
+                "noEncontrados": [],
+                "multiplesColumnas": False,
+                "maxColumnasDetectadas": 0,
+                "filasTablaDetectadas": 3,
+                "celdasActivadas": 0,
+                "modoPantalla": seneca_assistant.MODO_MULTI_ALUMNO,
+                "esLoteFichas": True,
+                "guardadoModalPulsado": True,
+                "requiereConfirmacionTick": True,
+            },
+        })
+        parsed = seneca_assistant.parsear_estado_job_volcado(raw_done)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None and parsed.result is not None
+        self.assertTrue(parsed.done)
+        self.assertTrue(parsed.result.es_lote_fichas)
+        self.assertTrue(parsed.result.guardado_modal_pulsado)
+        self.assertTrue(parsed.result.requiere_confirmacion_tick)
+        self.assertEqual(parsed.result.sin_nota_local, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

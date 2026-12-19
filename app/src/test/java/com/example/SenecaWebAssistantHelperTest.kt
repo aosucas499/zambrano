@@ -358,4 +358,36 @@ class SenecaWebAssistantHelperTest {
         assertTrue(engine.contains("Casillas modal:"))
         assertTrue(engine.contains("aria-autocomplete"))
     }
+
+    @Test
+    fun autoVolcarGuardarYContinuarYAvisoTick() {
+        val engine = SenecaWebAssistantHelper.buildCoreEngineJs()
+        assertTrue(engine.contains("findModalSaveAndContinueButton"))
+        assertTrue(engine.contains("guardar y continuar"))
+        assertTrue(engine.contains("guardadoModalPulsado"))
+        assertTrue(engine.contains("requiereConfirmacionTick"))
+        assertTrue(engine.contains("tick (✓)"))
+
+        val jsAuto = SenecaWebAssistantHelper.generarScriptAutoModal(
+            filas = emptyList(),
+            actividadNombre = "Actividad 1",
+            criterioSeleccionado = "1.4.a",
+            criteriosActividad = listOf("1.4.a"),
+            autoGuardarModal = true
+        )
+        assertTrue(jsAuto.contains("AUTO_FILL_MODAL"))
+        assertTrue(jsAuto.contains("\"autoGuardarModal\":true"))
+
+        val raw = """
+            {"done":true,"processed":3,"total":3,"rellenados":2,"progressText":"Completado","result":{"ok":true,"totalConNota":2,"rellenados":2,"sinNotaLocal":1,"noEncontrados":[],"multiplesColumnas":false,"maxColumnasDetectadas":0,"filasTablaDetectadas":3,"celdasActivadas":0,"modoPantalla":"MULTI_ALUMNO","esLoteFichas":true,"guardadoModalPulsado":true,"requiereConfirmacionTick":true}}
+        """.trimIndent()
+        val job = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+        assertNotNull(job)
+        val res = job!!.result
+        assertNotNull(res)
+        assertTrue(res!!.esLoteFichas)
+        assertTrue(res.guardadoModalPulsado)
+        assertTrue(res.requiereConfirmacionTick)
+        assertEquals(1, res.sinNotaLocal)
+    }
 }
