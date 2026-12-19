@@ -558,7 +558,7 @@ class SenecaAssistantDialog(QDialog):
             self.cmb_criterio.addItem(etiqueta, cod)
         if len(cods) > 1:
             self.cmb_criterio.addItem(f"Todos los criterios ({len(cods)} columnas)", CRITERIO_TODOS)
-        if self.unidad_sda == "GLOBAL":
+        if self.unidad_sda == "GLOBAL" and cods:
             idx_con_notas = next((i for i, cod in enumerate(cods) if conteos_por_crit.get(cod, 0) > 0), 0)
             self.cmb_criterio.setCurrentIndex(idx_con_notas)
         self.cmb_criterio.blockSignals(False)

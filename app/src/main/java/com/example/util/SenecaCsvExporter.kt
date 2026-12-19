@@ -133,12 +133,12 @@ object SenecaCsvExporter {
                 .thenBy { it.alumno.nombre.lowercase() }
         )
 
-        val cabeceras = mutableListOf("Apellidos, Nombre", "Media Global")
+        val cabeceras = mutableListOf("Apellidos, Nombre")
         criterios.forEach { c ->
-            val descLimpia = c.descripcion.replace(Regex("[\\r\\n\\t]+"), " ").trim()
-            val header = if (descLimpia.isNotBlank()) "${c.codigo} - $descLimpia" else c.codigo
-            cabeceras.add(header)
+            val cleanCode = c.codigo.split(" ")[0].trim()
+            cabeceras.add(cleanCode)
         }
+        cabeceras.add("Media Global")
 
         val sbTab = StringBuilder()
         sbTab.append(cabeceras.joinToString("\t") { it.replace("\t", " ") }).append("\n")
@@ -158,8 +158,8 @@ object SenecaCsvExporter {
             }
             val mediaTxt = f.mediaGlobal?.let { String.format(Locale.US, "%.2f", it).replace('.', ',') } ?: "—"
 
-            val filaTab = mutableListOf(nombreSeneca, mediaTxt)
-            val filaCsv = mutableListOf(csvEscapar(nombreSeneca), csvEscapar(mediaTxt))
+            val filaTab = mutableListOf(nombreSeneca)
+            val filaCsv = mutableListOf(csvEscapar(nombreSeneca))
 
             criterios.forEach { c ->
                 val nota = f.mediasCriterios[c.codigo]
@@ -167,6 +167,9 @@ object SenecaCsvExporter {
                 filaTab.add(notaTxt)
                 filaCsv.add(csvEscapar(notaTxt))
             }
+
+            filaTab.add(mediaTxt)
+            filaCsv.add(csvEscapar(mediaTxt))
 
             sbTab.append(filaTab.joinToString("\t")).append("\n")
             sbCsv.append(filaCsv.joinToString(";")).append("\n")

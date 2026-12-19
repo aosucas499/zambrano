@@ -718,7 +718,13 @@ CORE_ENGINE_JS = r"""
           (el.getAttribute('id') || '') + ' ' +
           (el.className || '')
         );
-        if (meta.indexOf('alumn') !== -1 || meta.indexOf('estudiant') !== -1) return true;
+        if (
+          meta.indexOf('alumn') !== -1 ||
+          meta.indexOf('estudiant') !== -1 ||
+          meta.indexOf('selecbuscadoralumnado') !== -1 ||
+          meta.indexOf('select2') !== -1 ||
+          String(el.getAttribute('aria-autocomplete') || '').toLowerCase() === 'list'
+        ) return true;
         var list = Array.isArray(alumnos) ? alumnos : [];
         if (tag === 'select') {
           var opts = el.options || [];
@@ -763,17 +769,31 @@ CORE_ENGINE_JS = r"""
           return { student: null, selectorEl: null };
         }
         if (scopeEl.querySelectorAll) {
+          var s2Cont = scopeEl.querySelector('#select2-selecbuscadoralumnado-container, [id*="selecbuscadoralumnado-container"]');
+          if (s2Cont && isVisible(s2Cont)) {
+            var s2Raw = cleanRawLabel(s2Cont.textContent || s2Cont.innerText || '');
+            if (s2Raw) {
+              var s2Norm = norm(s2Raw);
+              for (var sa = 0; sa < alumnos.length; sa++) {
+                if (matchStudentInText(s2Norm, s2Raw, alumnos[sa])) {
+                  return { student: alumnos[sa], selectorEl: s2Cont };
+                }
+              }
+            }
+          }
           var selects = scopeEl.querySelectorAll('select');
           for (var s = 0; s < selects.length; s++) {
             var sel = selects[s];
-            if (!isVisible(sel) || !isStudentSelectorControl(sel, alumnos)) continue;
+            var isSenecaStuSel = (sel.id && String(sel.id).indexOf('selecbuscadoralumnado') !== -1);
+            if ((!isVisible(sel) && !isSenecaStuSel) || !isStudentSelectorControl(sel, alumnos)) continue;
             var idx = sel.selectedIndex;
             var opt = (idx >= 0 && sel.options && sel.options[idx]) ? sel.options[idx] : null;
             var optRaw = opt ? cleanRawLabel(opt.text || opt.label || '') : '';
             var optNorm = norm(optRaw);
+            var anchorSel = (s2Cont && isVisible(s2Cont)) ? s2Cont : sel;
             for (var a = 0; a < alumnos.length; a++) {
               if (matchStudentInText(optNorm, optRaw, alumnos[a])) {
-                return { student: alumnos[a], selectorEl: sel };
+                return { student: alumnos[a], selectorEl: anchorSel };
               }
             }
           }
@@ -832,7 +852,11 @@ CORE_ENGINE_JS = r"""
       }
       function findModalNextButton(scopeEl, selectorEl) {
         if (!scopeEl || !scopeEl.querySelectorAll) return null;
-        var rawBtns = scopeEl.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]');
+        var explicitNext = scopeEl.querySelector('[data-original-title="Alumno siguiente"], [data-bs-original-title="Alumno siguiente"]');
+        if (explicitNext && isVisible(explicitNext) && !isDisabledControlButton(explicitNext)) {
+          return explicitNext;
+        }
+        var rawBtns = scopeEl.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"], [data-original-title], [data-bs-original-title]');
         var bestNear = null;
         var bestAny = null;
         var headerAncestors = [];
@@ -850,6 +874,8 @@ CORE_ENGINE_JS = r"""
           var meta = norm(
             (btn.getAttribute('aria-label') || '') + ' ' +
             (btn.getAttribute('title') || '') + ' ' +
+            (btn.getAttribute('data-original-title') || '') + ' ' +
+            (btn.getAttribute('data-bs-original-title') || '') + ' ' +
             (btn.getAttribute('id') || '') + ' ' +
             (btn.getAttribute('name') || '')
           );
@@ -908,7 +934,7 @@ CORE_ENGINE_JS = r"""
         if (!Array.isArray(alumnos) || alumnos.length === 0) return null;
         var candidates = [];
         var seen = [];
-        var dialogSelector = '[role="dialog"], [aria-modal="true"], .p-dialog, .ui-dialog, .modal.show, .modal, .modal-dialog, .cdk-overlay-pane, .mat-mdc-dialog-container, .swal2-popup';
+        var dialogSelector = 'div[id^="popup-dinamico-"], [role="dialog"], [aria-modal="true"], .p-dialog, .ui-dialog, .modal.show, .modal, .modal-dialog, .cdk-overlay-pane, .mat-mdc-dialog-container, .swal2-popup';
         for (var r = 0; r < roots.length; r++) {
           var root = roots[r];
           if (!root || !root.querySelectorAll) continue;
@@ -1047,25 +1073,69 @@ CORE_ENGINE_JS = r"""
         }
         return combined;
       }
+      function escapeRegExp(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, function(m) { return '\\' + m; });
+      }
+      function parseSenecaAreaCodes(headerNorm) {
+        var found = [];
+        var reArea = /(?:^|\s)([a-z]{2,5})\s+(\d{1,2})\s+(\d{1,2})\s+(\d{1,2})(?=\s|$)/g;
+        var m;
+        while ((m = reArea.exec(headerNorm)) !== null) {
+          found.push({ area: m[1], ciclo: m[2], ce: m[3], crit: m[4] });
+        }
+        if (found.length > 0) return found;
+        var reLead = /^\s*(\d{1,2})\s+(\d{1,2})\s+(\d{1,2})(?=\s|$)/;
+        var ml = reLead.exec(headerNorm);
+        if (ml) {
+          found.push({ area: '', ciclo: ml[1], ce: ml[2], crit: ml[3] });
+        }
+        return found;
+      }
       function headerMatchesCriterion(headerNorm, critCode) {
         var cn = norm(critCode);
         if (!cn || !headerNorm) return false;
-        if (headerNorm.indexOf(cn) !== -1) return true;
-        var compactH = headerNorm.replace(/\s+/g, '');
+        var reFull = new RegExp('(?:^|\\s)' + escapeRegExp(cn) + '(?:\\s|$)');
+        if (reFull.test(headerNorm)) return true;
         var compactC = cn.replace(/\s+/g, '');
-        if (compactH.indexOf(compactC) !== -1) return true;
+        if (compactC.length >= 3) {
+          var reCompactTok = new RegExp('(?:^|\\s)' + escapeRegExp(compactC) + '(?:\\s|$)');
+          if (reCompactTok.test(headerNorm)) return true;
+        }
+        var senecaCodes = parseSenecaAreaCodes(headerNorm);
+        var mFull = cn.match(/^(?:[a-z]{2,5}\s+)?(\d{1,2})\s+(\d{1,2})\s+(\d{1,2})(?:\s+[a-z])?$/);
+        var mCeCrit = !mFull ? cn.match(/^(?:[a-z]{2,5}\s+)?(\d{1,2})\s+(\d{1,2})(?:\s+[a-z])?$/) : null;
+        if (senecaCodes.length > 0) {
+          if (mFull) {
+            for (var i = 0; i < senecaCodes.length; i++) {
+              if (senecaCodes[i].ciclo === mFull[1] && senecaCodes[i].ce === mFull[2] && senecaCodes[i].crit === mFull[3]) {
+                return true;
+              }
+            }
+            return false;
+          }
+          if (mCeCrit) {
+            for (var j = 0; j < senecaCodes.length; j++) {
+              if (senecaCodes[j].ce === mCeCrit[1] && senecaCodes[j].crit === mCeCrit[2]) {
+                return true;
+              }
+            }
+            return false;
+          }
+        }
+        if (mCeCrit) {
+          var reCeCrit = new RegExp('(?:^|\\s)(?:[a-z]{2,5}\\s+)?' + mCeCrit[1] + '\\s+' + mCeCrit[2] + '(?:\\s|$)');
+          if (reCeCrit.test(headerNorm)) return true;
+          var pairCompact = mCeCrit[1] + mCeCrit[2];
+          if (pairCompact.length >= 3) {
+            var rePairCompact = new RegExp('(?:^|\\s)' + escapeRegExp(pairCompact) + '(?:\\s|$)');
+            if (rePairCompact.test(headerNorm)) return true;
+          }
+        }
         var strippedH = headerNorm.replace(/(^|\s)[a-z]{1,4}\s+(?=\d)/g, '$1').trim();
         var strippedC = cn.replace(/(^|\s)[a-z]{1,4}\s+(?=\d)/g, '$1').trim();
         if (strippedC.replace(/\s+/g, '').length >= 3) {
-          if (headerNorm.indexOf(strippedC) !== -1 || strippedH.indexOf(strippedC) !== -1) return true;
-          var compactSC = strippedC.replace(/\s+/g, '');
-          var compactSH = strippedH.replace(/\s+/g, '');
-          if (compactH.indexOf(compactSC) !== -1 || compactSH.indexOf(compactSC) !== -1) return true;
-        }
-        var parts = cn.split(' ').filter(function(p) { return p.length > 0; });
-        if (parts.length >= 3) {
-          var tail = parts.slice(-2).join('');
-          if (tail.length >= 3 && compactH.indexOf(tail) !== -1) return true;
+          var reSC = new RegExp('(?:^|\\s)' + escapeRegExp(strippedC) + '(?:\\s|$)');
+          if (reSC.test(headerNorm) || reSC.test(strippedH)) return true;
         }
         return false;
       }
@@ -1331,37 +1401,120 @@ CORE_ENGINE_JS = r"""
       function getControlContextText(ctrl, stopRoot, selectorEl, alumnos) {
         var parts = [];
         var doc = ctrl.ownerDocument || document;
+        var pairedModalLabel = null;
+        if (ctrl.id && String(ctrl.id).indexOf('X_CRIEVACOMBAS_') === 0) {
+          var labelScope = (stopRoot && stopRoot.querySelectorAll) ? stopRoot : doc;
+          var criInputs = labelScope.querySelectorAll('input[id^="X_CRIEVACOMBAS_"]');
+          var criLabels = labelScope.querySelectorAll('label[for^="MODALTAREA"]');
+          if ((criInputs.length === 0 || criLabels.length === 0) && labelScope !== doc && doc.querySelectorAll) {
+            criInputs = doc.querySelectorAll('input[id^="X_CRIEVACOMBAS_"]');
+            criLabels = doc.querySelectorAll('label[for^="MODALTAREA"]');
+          }
+          var criIdx = Array.prototype.indexOf.call(criInputs, ctrl);
+          if (criIdx >= 0 && criIdx < criLabels.length) {
+            pairedModalLabel = criLabels[criIdx];
+            parts.push(pairedModalLabel.textContent || getVisibleActiveText(pairedModalLabel) || '');
+          }
+        }
         if (ctrl.id) {
           try {
             var lbl = doc.querySelector('label[for="' + String(ctrl.id).replace(/"/g, '\\"') + '"]');
-            if (lbl) parts.push(getVisibleActiveText(lbl));
+            if (lbl) parts.push(lbl.textContent || getVisibleActiveText(lbl));
           } catch (e) {}
         }
         parts.push(ctrl.getAttribute('aria-label') || '');
         parts.push(ctrl.getAttribute('placeholder') || '');
         parts.push(ctrl.getAttribute('title') || '');
         parts.push(ctrl.getAttribute('name') || '');
-        var bestBox = null;
-        var cur = ctrl.parentElement;
-        for (var depth = 0; depth < 5 && cur; depth++) {
-          if (cur.tagName === 'BODY' || cur.tagName === 'HTML') break;
-          if (selectorEl && cur.contains(selectorEl)) break;
-          var gradeCnt = countGradeControlsInScope(cur, alumnos);
-          if (gradeCnt <= 1) {
-            bestBox = cur;
-          } else {
-            break;
+        if (!pairedModalLabel) {
+          var bestBox = null;
+          var cur = ctrl.parentElement;
+          for (var depth = 0; depth < 5 && cur; depth++) {
+            if (cur.tagName === 'BODY' || cur.tagName === 'HTML') break;
+            if (selectorEl && cur.contains(selectorEl)) break;
+            var gradeCnt = countGradeControlsInScope(cur, alumnos);
+            if (gradeCnt <= 1) {
+              bestBox = cur;
+            } else {
+              break;
+            }
+            if (cur === stopRoot) break;
+            cur = cur.parentElement;
           }
-          if (cur === stopRoot) break;
-          cur = cur.parentElement;
-        }
-        if (bestBox) {
-          parts.push(getVisibleActiveText(bestBox));
-        } else {
-          var fallbackBox = ctrl.closest('tr, .form-group, .mat-mdc-form-field, .p-field, .ui-g, li, [role="row"], td');
-          if (fallbackBox) parts.push(getVisibleActiveText(fallbackBox));
+          if (bestBox) {
+            parts.push(getVisibleActiveText(bestBox));
+          } else {
+            var fallbackBox = ctrl.closest('tr, .form-group, .mat-mdc-form-field, .p-field, .ui-g, li, [role="row"], td');
+            if (fallbackBox) parts.push(getVisibleActiveText(fallbackBox));
+          }
         }
         return norm(parts.join(' '));
+      }
+      function isCommentOrObservationControl(el) {
+        if (!el) return false;
+        var idStr = String(el.id || '');
+        if (idStr.indexOf('X_CRIEVACOMBAS_') === 0) return false;
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'textarea') return true;
+        var ownMeta = norm(
+          (el.getAttribute('aria-label') || '') + ' ' +
+          (el.getAttribute('placeholder') || '') + ' ' +
+          (el.getAttribute('title') || '') + ' ' +
+          (el.getAttribute('name') || '') + ' ' +
+          idStr
+        );
+        if (ownMeta.indexOf('observ') !== -1 || ownMeta.indexOf('coment') !== -1 || ownMeta.indexOf('anotac') !== -1) {
+          return true;
+        }
+        if (idStr) {
+          var doc = el.ownerDocument || document;
+          try {
+            var lbl = doc.querySelector('label[for="' + idStr.replace(/"/g, '\\"') + '"]');
+            if (lbl) {
+              var lNorm = norm(lbl.textContent || getVisibleActiveText(lbl) || '');
+              if (lNorm && lNorm.length <= 35 && parseSenecaAreaCodes(lNorm).length === 0) {
+                if (lNorm.indexOf('observ') !== -1 || lNorm.indexOf('coment') !== -1 || lNorm.indexOf('anotac') !== -1) {
+                  return true;
+                }
+              }
+            }
+          } catch (e) {}
+        }
+        return false;
+      }
+      function collectModalGradeControls(scopes, stopRoot, selectorEl, alumnos) {
+        var rawCandidates = [];
+        for (var r = 0; r < scopes.length; r++) {
+          var ctrls = getEditableControls(scopes[r]);
+          for (var i = 0; i < ctrls.length; i++) {
+            var c = ctrls[i];
+            if (isSearchOrFilterControl(c) || isStudentSelectorControl(c, alumnos)) continue;
+            if (isCommentOrObservationControl(c)) continue;
+            rawCandidates.push({ control: c, scope: stopRoot || scopes[r] });
+          }
+        }
+        var senecaCri = rawCandidates.filter(function(item) {
+          return item.control.id && String(item.control.id).indexOf('X_CRIEVACOMBAS_') === 0;
+        });
+        var finalList = senecaCri.length > 0 ? senecaCri : rawCandidates;
+        var result = [];
+        for (var j = 0; j < finalList.length; j++) {
+          var ctrl = finalList[j].control;
+          var ctx = getControlContextText(ctrl, finalList[j].scope, selectorEl, alumnos);
+          var idLabel = ctrl.id ? ('#' + ctrl.id) : (ctrl.getAttribute('name') || (ctrl.tagName || 'input').toLowerCase());
+          result.push({
+            control: ctrl,
+            ctx: ctx,
+            debugLabel: idLabel + (ctx ? (': ' + ctx.slice(0, 40)) : '')
+          });
+        }
+        return result;
+      }
+      function describeModalControls(ctrlItems) {
+        if (!ctrlItems || ctrlItems.length === 0) return '(ninguna)';
+        return ctrlItems.map(function(it, idx) {
+          return (idx + 1) + ') ' + it.debugLabel;
+        }).join(' | ');
       }
       function scanSenecaScreen(CFG) {
         var collected = collectRoots();
@@ -1490,7 +1643,7 @@ CORE_ENGINE_JS = r"""
         }
         return raw;
       }
-      function applyControlValue(el, val, cellForStyle) {
+      function applyControlValue(el, val, cellForStyle, skipEnter) {
         var doc = el.ownerDocument || document;
         var win = doc.defaultView || window;
         var tag = (el.tagName || '').toLowerCase();
@@ -1526,8 +1679,10 @@ CORE_ENGINE_JS = r"""
         }
         try { el.dispatchEvent(new win.Event('input', { bubbles: true })); } catch (e) {}
         try { el.dispatchEvent(new win.Event('change', { bubbles: true })); } catch (e) {}
-        try { el.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (e) {}
-        try { el.dispatchEvent(new win.KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (e) {}
+        if (!skipEnter) {
+          try { el.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (e) {}
+          try { el.dispatchEvent(new win.KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (e) {}
+        }
         try { el.dispatchEvent(new win.Event('blur', { bubbles: true })); } catch (e) {}
         var paintTarget = cellForStyle || el;
         try {
@@ -1701,23 +1856,15 @@ CORE_ENGINE_JS = r"""
         var scopes = scan._activeModalEl ? [scan._activeModalEl] : scan._collected.roots;
         var puedeAvanzar = Boolean(scan.puedeAvanzarEnFicha || scan._nextBtn);
 
-        var allCtrls = [];
-        for (var r = 0; r < scopes.length; r++) {
-          var ctrls = getEditableControls(scopes[r]);
-          for (var i = 0; i < ctrls.length; i++) {
-            var c = ctrls[i];
-            if (isSearchOrFilterControl(c) || isStudentSelectorControl(c, alumnos)) continue;
-            var ctx = getControlContextText(c, scan._activeModalEl || scopes[r], scan._selectorEl, alumnos);
-            if (ctx.indexOf('observ') !== -1 || ctx.indexOf('coment') !== -1 || ctx.indexOf('anotac') !== -1) continue;
-            allCtrls.push({ control: c, ctx: ctx });
-          }
-        }
+        var allCtrls = collectModalGradeControls(scopes, scan._activeModalEl, scan._selectorEl, alumnos);
+        var debugBoxes = describeModalControls(allCtrls);
 
         if (isAll) {
           var criteriosAct = Array.isArray(CFG.criteriosActividad) ? CFG.criteriosActividad : [];
           var filledVals = [];
           var totalConNotaAll = 0;
           var usedCtrls = [];
+          var pendingUnmatched = [];
           for (var ci = 0; ci < criteriosAct.length; ci++) {
             var cod = criteriosAct[ci];
             var v = notasMap[cod];
@@ -1731,12 +1878,41 @@ CORE_ENGINE_JS = r"""
                 break;
               }
             }
-            if (!matchedCtrl && allCtrls.length === 1 && usedCtrls.length === 0) {
-              matchedCtrl = allCtrls[0].control;
+            if (matchedCtrl) {
+              if (applyControlValue(matchedCtrl, v, matchedCtrl.closest ? matchedCtrl.closest('td, .form-group, .p-field, .criterio-row') : null, true)) {
+                usedCtrls.push(matchedCtrl);
+                filledVals.push(v);
+              }
+            } else {
+              pendingUnmatched.push({ cod: cod, val: v, idxAct: ci });
             }
-            if (matchedCtrl && applyControlValue(matchedCtrl, v, matchedCtrl.closest ? matchedCtrl.closest('td, .form-group, .p-field, .criterio-row') : null)) {
-              usedCtrls.push(matchedCtrl);
-              filledVals.push(v);
+          }
+          if (pendingUnmatched.length > 0) {
+            var remainingCtrls = allCtrls.filter(function(item) {
+              return usedCtrls.indexOf(item.control) === -1;
+            });
+            if (remainingCtrls.length === 1 && pendingUnmatched.length === 1 && allCtrls.length === 1) {
+              var onlyCtrl = remainingCtrls[0].control;
+              if (applyControlValue(onlyCtrl, pendingUnmatched[0].val, onlyCtrl.closest ? onlyCtrl.closest('td, .form-group, .p-field, .criterio-row') : null, true)) {
+                usedCtrls.push(onlyCtrl);
+                filledVals.push(pendingUnmatched[0].val);
+              }
+            } else if (allCtrls.length === criteriosAct.length && pendingUnmatched.length > 0) {
+              for (var pm = 0; pm < pendingUnmatched.length; pm++) {
+                var posCtrl = allCtrls[pendingUnmatched[pm].idxAct] ? allCtrls[pendingUnmatched[pm].idxAct].control : null;
+                if (posCtrl && usedCtrls.indexOf(posCtrl) === -1 && applyControlValue(posCtrl, pendingUnmatched[pm].val, posCtrl.closest ? posCtrl.closest('td, .form-group, .p-field, .criterio-row') : null, true)) {
+                  usedCtrls.push(posCtrl);
+                  filledVals.push(pendingUnmatched[pm].val);
+                }
+              }
+            } else if (remainingCtrls.length === pendingUnmatched.length) {
+              for (var pm2 = 0; pm2 < pendingUnmatched.length; pm2++) {
+                var ordCtrl = remainingCtrls[pm2].control;
+                if (applyControlValue(ordCtrl, pendingUnmatched[pm2].val, ordCtrl.closest ? ordCtrl.closest('td, .form-group, .p-field, .criterio-row') : null, true)) {
+                  usedCtrls.push(ordCtrl);
+                  filledVals.push(pendingUnmatched[pm2].val);
+                }
+              }
             }
           }
           var okAll = filledVals.length > 0;
@@ -1760,7 +1936,7 @@ CORE_ENGINE_JS = r"""
             columnasDetectadas: scan.columnas,
             mensajeError: totalConNotaAll === 0
               ? (al.nombreSeneca + ' no tiene notas locales para los criterios de esta actividad.')
-              : (okAll ? null : ('Ficha de ' + al.nombreSeneca + ' detectada, pero no se identificó la casilla de criterio.'))
+              : (okAll ? null : ('Ficha de ' + al.nombreSeneca + ' detectada, pero no se identificó la casilla de criterio (' + allCtrls.length + ' detectada(s): ' + debugBoxes + ').'))
           };
         }
 
@@ -1808,8 +1984,17 @@ CORE_ENGINE_JS = r"""
             });
             if (notaCtrls.length === 1) targetCtrl = notaCtrls[0].control;
           }
+          if (!targetCtrl && CFG.columnaIndice > 0 && CFG.columnaIndice <= allCtrls.length) {
+            targetCtrl = allCtrls[CFG.columnaIndice - 1].control;
+          }
+          if (!targetCtrl && Array.isArray(CFG.criteriosActividad) && allCtrls.length === CFG.criteriosActividad.length) {
+            var critPos = CFG.criteriosActividad.indexOf(CFG.criterioSeleccionado);
+            if (critPos >= 0 && critPos < allCtrls.length) {
+              targetCtrl = allCtrls[critPos].control;
+            }
+          }
         }
-        var ok = Boolean(targetCtrl && applyControlValue(targetCtrl, valSingle, targetCtrl.closest ? targetCtrl.closest('td, .form-group, .p-field') : null));
+        var ok = Boolean(targetCtrl && applyControlValue(targetCtrl, valSingle, targetCtrl.closest ? targetCtrl.closest('td, .form-group, .p-field') : null, true));
         if (ok && CFG.mostrarToastEnPagina) {
           showPageToast('Cuaderno de Zambrano: ' + al.nombreSeneca + ' -> ' + valSingle + '. Pulsa Guardar en Séneca.');
         }
@@ -1828,7 +2013,7 @@ CORE_ENGINE_JS = r"""
           notaEnFicha: valSingle || null,
           puedeAvanzarEnFicha: puedeAvanzar,
           columnasDetectadas: scan.columnas,
-          mensajeError: ok ? null : ('Ficha de ' + al.nombreSeneca + ' detectada, pero no se identificó la casilla exacta de nota.')
+          mensajeError: ok ? null : ('Ficha de ' + al.nombreSeneca + ' detectada, pero no se identificó la casilla exacta de nota (' + allCtrls.length + ' detectada(s): ' + debugBoxes + ').')
         };
       }
       function startSiguienteYVolcarJob(CFG) {
@@ -1980,8 +2165,11 @@ CORE_ENGINE_JS = r"""
             unmatchedSample.push(al.nombreSeneca);
           }
         }
-        if (scan.modoPantalla === 'FICHA_ALUMNO' && scan._activeModalEl) {
-          openInputsCount = countGradeControlsInScope(scan._activeModalEl, CFG.alumnos);
+        var modalCtrlsDiag = [];
+        if (scan.modoPantalla === 'FICHA_ALUMNO') {
+          var diagScopes = scan._activeModalEl ? [scan._activeModalEl] : scan._collected.roots;
+          modalCtrlsDiag = collectModalGradeControls(diagScopes, scan._activeModalEl, scan._selectorEl, CFG.alumnos);
+          openInputsCount = modalCtrlsDiag.length;
           matchedStudents = 1;
         }
         var hint;
@@ -2010,6 +2198,9 @@ CORE_ENGINE_JS = r"""
           'Columnas de nota (' + scan.columnas.length + '): ' + (colsTxt || '(ninguna)'),
           'Diagnóstico: ' + hint
         ];
+        if (scan.modoPantalla === 'FICHA_ALUMNO') {
+          lines.push('Casillas modal: ' + describeModalControls(modalCtrlsDiag));
+        }
         if (unmatchedSample.length > 0 && scan.modoPantalla !== 'FICHA_ALUMNO') {
           lines.push('No encontrados (muestra): ' + unmatchedSample.join(', '));
         }

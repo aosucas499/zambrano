@@ -307,9 +307,9 @@ class SenecaWebAssistantHelperTest {
         val (tsv, csv) = SenecaCsvExporter.construirDatosSenecaGlobal(criterios, filasGlobales)
 
         assertTrue(csv.startsWith("\uFEFF"))
-        assertTrue(tsv.contains("Apellidos, Nombre\tMedia Global\t1.1.a - Interpretar"))
-        assertTrue(csv.contains("\"1.1.a - Interpretar \"\"problemas\"\" sencillos de la vida cotidiana\""))
-        assertTrue(csv.contains("\"2.1.a - Resolver operaciones básicas con fluidez\""))
+        assertTrue(tsv.startsWith("Apellidos, Nombre\tMedia Global\t1.1.a\t2.1.a\n"))
+        assertTrue(csv.startsWith("\uFEFF\"Apellidos, Nombre\";\"Media Global\";\"1.1.a\";\"2.1.a\"\n"))
+        assertFalse(tsv.contains("Interpretar"))
         assertTrue(tsv.contains("García López, Lucía\t7,75\t8,5\t7,0"))
         assertTrue(csv.contains("\"García López, Lucía\";\"7,75\";\"8,5\";\"7,0\""))
         assertTrue(tsv.contains("Martín Ruiz, Hugo\t—\t—\t—"))
@@ -344,5 +344,18 @@ class SenecaWebAssistantHelperTest {
         )
         assertTrue(js.contains("8,5"))
         assertTrue(js.contains("García López, Lucía"))
+    }
+
+    @Test
+    fun modalCasillasCriteriosYDiagnosticoEnriquecido() {
+        val engine = SenecaWebAssistantHelper.buildCoreEngineJs()
+        assertTrue(engine.contains("X_CRIEVACOMBAS_"))
+        assertTrue(engine.contains("MODALTAREA"))
+        assertTrue(engine.contains("parseSenecaAreaCodes"))
+        assertTrue(engine.contains("isCommentOrObservationControl"))
+        assertTrue(engine.contains("collectModalGradeControls"))
+        assertTrue(engine.contains("describeModalControls"))
+        assertTrue(engine.contains("Casillas modal:"))
+        assertTrue(engine.contains("aria-autocomplete"))
     }
 }

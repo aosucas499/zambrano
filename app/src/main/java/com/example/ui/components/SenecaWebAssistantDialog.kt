@@ -1454,60 +1454,124 @@ fun SenecaWebAssistantDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = {
-                            val act = actividadActual ?: return@Button
-                            val wv = webViewRef ?: return@Button
-                            resultadoVolcado = null
-                            val js = SenecaWebAssistantHelper.generarScriptVolcado(
-                                filas = filasVolcado,
-                                actividadNombre = act.nombre,
-                                criterioSeleccionado = criterioSeleccionado,
-                                criteriosActividad = criteriosActividad,
-                                columnaIndice = columnaIndice,
-                                mostrarToastEnPagina = false
-                            )
-                            wv.evaluateJavascript(js) { raw ->
-                                val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
-                                if (jobState != null && !jobState.done) {
-                                    progresoVolcadoTexto = jobState.progressText
-                                    jobVolcadoActivo = true
-                                } else {
+                    if (jobVolcadoActivo) {
+                        Button(
+                            onClick = {
+                                webViewRef?.evaluateJavascript(SenecaWebAssistantHelper.generarScriptCancelarVolcado()) { _ ->
                                     jobVolcadoActivo = false
                                     progresoVolcadoTexto = ""
-                                    val parsedRes = jobState?.result
-                                        ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
-                                    resultadoVolcado = parsedRes
-                                    if (parsedRes.columnasDetectadas.isNotEmpty()) {
-                                        columnasDetectadas = parsedRes.columnasDetectadas
-                                    }
-                                    if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
-                                        escaneoPantalla = SenecaEscaneoPantalla(
-                                            modoPantalla = parsedRes.modoPantalla,
-                                            columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
-                                            alumnosEnTabla = parsedRes.filasTablaDetectadas,
-                                            alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
-                                            puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
-                                        )
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_cancelar_volcado_seneca")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Cancelar volcado", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                val act = actividadActual ?: return@Button
+                                val wv = webViewRef ?: return@Button
+                                resultadoVolcado = null
+                                val js = SenecaWebAssistantHelper.generarScriptVolcado(
+                                    filas = filasVolcado,
+                                    actividadNombre = act.nombre,
+                                    criterioSeleccionado = criterioSeleccionado,
+                                    criteriosActividad = criteriosActividad,
+                                    columnaIndice = columnaIndice,
+                                    mostrarToastEnPagina = false
+                                )
+                                wv.evaluateJavascript(js) { raw ->
+                                    val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                                    if (jobState != null && !jobState.done) {
+                                        progresoVolcadoTexto = jobState.progressText
+                                        jobVolcadoActivo = true
+                                    } else {
+                                        jobVolcadoActivo = false
+                                        progresoVolcadoTexto = ""
+                                        val parsedRes = jobState?.result
+                                            ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                                        resultadoVolcado = parsedRes
+                                        if (parsedRes.columnasDetectadas.isNotEmpty()) {
+                                            columnasDetectadas = parsedRes.columnasDetectadas
+                                        }
+                                        if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
+                                            escaneoPantalla = SenecaEscaneoPantalla(
+                                                modoPantalla = parsedRes.modoPantalla,
+                                                columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
+                                                alumnosEnTabla = parsedRes.filasTablaDetectadas,
+                                                alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                                                puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_volcar_seneca_web")
-                    ) {
-                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (jobVolcadoActivo) "Volcando notas..." else "Volcar notas en esta pantalla",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            },
+                            enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_volcar_seneca_web")
+                        ) {
+                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Volcar pantalla",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                val act = actividadActual ?: return@Button
+                                val wv = webViewRef ?: return@Button
+                                resultadoVolcado = null
+                                val js = SenecaWebAssistantHelper.generarScriptAutoModal(
+                                    filas = filasVolcado,
+                                    actividadNombre = act.nombre,
+                                    criterioSeleccionado = criterioSeleccionado,
+                                    criteriosActividad = criteriosActividad,
+                                    columnaIndice = columnaIndice,
+                                    mostrarToastEnPagina = false
+                                )
+                                wv.evaluateJavascript(js) { raw ->
+                                    val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+                                    if (jobState != null && !jobState.done) {
+                                        progresoVolcadoTexto = jobState.progressText
+                                        jobVolcadoActivo = true
+                                    } else {
+                                        jobVolcadoActivo = false
+                                        progresoVolcadoTexto = ""
+                                        val parsedRes = jobState?.result
+                                            ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                                        resultadoVolcado = parsedRes
+                                    }
+                                }
+                            },
+                            enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_autovolcar_seneca_web")
+                        ) {
+                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Auto-volcar fichas",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

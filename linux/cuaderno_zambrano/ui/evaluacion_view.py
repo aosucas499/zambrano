@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import csv_parser, exporters, seneca_csv_importer
+from .. import csv_parser, exporters, seneca_assistant, seneca_csv_importer
 from ..database import DatabaseManager
 from ..models import ActividadEvaluacion, Alumno
 from .dialogs import CalificarAlumnoDialog, CrearActividadDialog, GestionActividadesDialog

@@ -1113,10 +1113,9 @@ class CoreTests(unittest.TestCase):
 
         tsv, csv_txt = exporters.construir_datos_seneca_global(criterios[:2], filas)
         self.assertTrue(csv_txt.startswith("\uFEFF"))
-        self.assertIn("Apellidos, Nombre", tsv)
-        self.assertIn("Media Global", tsv)
-        self.assertIn(f"{c1.codigo} - {c1.descripcion}", tsv)
-        self.assertIn(f"{c2.codigo} - {c2.descripcion}", csv_txt)
+        self.assertTrue(tsv.startswith(f"Apellidos, Nombre\tMedia Global\t{c1.codigo}\t{c2.codigo}\n"))
+        self.assertTrue(csv_txt.startswith(f'\uFEFF"Apellidos, Nombre";"Media Global";"{c1.codigo}";"{c2.codigo}"\n'))
+        self.assertNotIn(c1.descripcion, tsv)
         # Media c1 = (8+9)/2 = 8.5, c2 = 7.0, Media Global = (8.5+7.0)/2 = 7.75
         self.assertIn(f"{al.nombre_seneca}\t7,75\t8,5\t7,0", tsv)
 
@@ -1151,6 +1150,41 @@ class CoreTests(unittest.TestCase):
         )
         self.assertIn("8,5", js)
         self.assertIn(al.nombre_seneca, js)
+
+        try:
+            from cuaderno_zambrano.ui import evaluacion_view
+            self.assertTrue(hasattr(evaluacion_view, "seneca_assistant"))
+            self.assertIs(evaluacion_view.seneca_assistant, seneca_assistant)
+        except ImportError:
+            pass
+
+    def test_seneca_modal_casillas_y_extension_paridad(self) -> None:
+        from pathlib import Path
+
+        engine = seneca_assistant.CORE_ENGINE_JS
+        ext_js = (
+            Path(__file__).resolve().parents[1]
+            / "cuaderno_zambrano"
+            / "assets"
+            / "browser_extension"
+            / "popup.js"
+        ).read_text(encoding="utf-8")
+
+        for label, src in (("linux", engine), ("extension", ext_js)):
+            for token in (
+                "X_CRIEVACOMBAS_",
+                "MODALTAREA",
+                "popup-dinamico-",
+                "selecbuscadoralumnado",
+                "Alumno siguiente",
+                "parseSenecaAreaCodes",
+                "isCommentOrObservationControl",
+                "collectModalGradeControls",
+                "describeModalControls",
+                "Casillas modal:",
+                "skipEnter",
+            ):
+                self.assertIn(token, src, msg=f"Falta '{token}' en {label}")
 
 
 if __name__ == "__main__":

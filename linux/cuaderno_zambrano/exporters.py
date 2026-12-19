@@ -114,11 +114,7 @@ def construir_datos_seneca_global(
         ),
     )
 
-    cabeceras = ["Apellidos, Nombre", "Media Global"]
-    for crit in criterios:
-        desc_limpia = " ".join((crit.descripcion or "").split())
-        cabecera = f"{crit.codigo} - {desc_limpia}" if desc_limpia else crit.codigo
-        cabeceras.append(cabecera)
+    cabeceras = ["Apellidos, Nombre", "Media Global"] + [crit.codigo for crit in criterios]
 
     lineas_tsv = ["\t".join(c.replace("\t", " ") for c in cabeceras)]
     lineas_csv = [";".join(_csv_escapar(c) for c in cabeceras)]
