@@ -331,7 +331,15 @@ fun SenecaWebAssistantDialog(
                             alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
                             puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
                         )
-                        onMensaje("IMPORTANTE: sal de la ficha y pulsa el botón del tick (✓) arriba a la derecha en Séneca o no se guardarán las notas.")
+                        val toastTick = when {
+                            parsedRes.guardadoModalPulsado && parsedRes.salirModalPulsado ->
+                                "¡Pulsa el tick (✓) arriba a la derecha en Séneca para guardar!"
+                            parsedRes.guardadoModalPulsado ->
+                                "¡Sal de la ficha si sigue abierta y pulsa el tick (✓) arriba a la derecha para guardar!"
+                            else ->
+                                "IMPORTANTE: pulsa «Guardar y continuar», «Salir» y luego el tick (✓) arriba a la derecha en Séneca."
+                        }
+                        onMensaje(toastTick)
                     } else if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
                         escaneoPantalla = SenecaEscaneoPantalla(
                             modoPantalla = parsedRes.modoPantalla,
@@ -662,10 +670,11 @@ fun SenecaWebAssistantDialog(
                                 }
                             }
 
-                            // Selector dinámico de columna real detectada en Séneca
-                            if (criterioSeleccionado != SenecaWebAssistantHelper.CRITERIO_TODOS) {
+                            // Selector dinámico de columna/actividad real detectada en Séneca
+                            run {
                                 val colSeleccionadaObj = columnasDetectadas.firstOrNull { it.indice == columnaIndice }
                                 val colSugeridaObj = columnasDetectadas.firstOrNull { it.coincideSugerido }
+                                val esTodosCriterios = criterioSeleccionado == SenecaWebAssistantHelper.CRITERIO_TODOS
                                 val etiquetaColumnaActual = when {
                                     columnaIndice <= 0 -> if (colSugeridaObj != null) {
                                         "Auto (★ ${colSugeridaObj.indice}. ${colSugeridaObj.titulo})"
@@ -693,10 +702,15 @@ fun SenecaWebAssistantDialog(
                                             readOnly = true,
                                             label = {
                                                 Text(
-                                                    if (columnasDetectadas.isNotEmpty()) {
-                                                        "Columna en Séneca (${columnasDetectadas.size} detectadas)"
-                                                    } else {
-                                                        "Columna destino en Séneca"
+                                                    when {
+                                                        columnasDetectadas.isNotEmpty() && esTodosCriterios ->
+                                                            "Actividad/columna en Séneca (${columnasDetectadas.size} detectadas)"
+                                                        columnasDetectadas.isNotEmpty() ->
+                                                            "Columna en Séneca (${columnasDetectadas.size} detectadas)"
+                                                        esTodosCriterios ->
+                                                            "Actividad/columna destino en Séneca"
+                                                        else ->
+                                                            "Columna destino en Séneca"
                                                     }
                                                 )
                                             },
@@ -780,6 +794,13 @@ fun SenecaWebAssistantDialog(
                                             contentDescription = "Detectar columnas de la pantalla actual de Séneca"
                                         )
                                     }
+                                }
+                                if (esTodosCriterios) {
+                                    Text(
+                                        text = "En tabla elige la columna de la actividad; en la ficha empareja cada criterio automáticamente.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
 
@@ -1425,7 +1446,7 @@ fun SenecaWebAssistantDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Recorre las fichas a ritmo pausado y se queda en la última.",
+                                    text = "Pulsa «Guardar y continuar» y «Salir» en el último alumno.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 2,
@@ -1505,8 +1526,12 @@ fun SenecaWebAssistantDialog(
                             }
                             val textoRes = when {
                                 res.mensajeError != null -> res.mensajeError
+                                res.esLoteFichas && res.requiereConfirmacionTick && res.guardadoModalPulsado && res.salirModalPulsado ->
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt. Se pulsó «Guardar y continuar» y «Salir» en el último alumno. IMPORTANTE: pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas."
+                                res.esLoteFichas && res.requiereConfirmacionTick && res.guardadoModalPulsado ->
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt y «Guardar y continuar» pulsado en el último alumno. IMPORTANTE: sal de la ficha si sigue abierta y pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
                                 res.esLoteFichas && res.requiereConfirmacionTick ->
-                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt. IMPORTANTE: sal de la ficha y pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas."
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt. IMPORTANTE: pulsa «Guardar y continuar» y «Salir» en el último alumno, y después el tick (✓) arriba a la derecha o no se guardarán las notas."
                                 res.esLoteFichas && res.ok ->
                                     "${res.rellenados}/${res.filasTablaDetectadas} fichas rellenadas$omitidosTxt. Revisa las notas, sal de la ficha y pulsa el tick (✓) arriba a la derecha."
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_FICHA_ALUMNO && res.ok ->

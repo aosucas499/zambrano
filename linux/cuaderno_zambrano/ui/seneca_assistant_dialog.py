@@ -281,7 +281,9 @@ class SenecaAssistantDialog(QDialog):
         self.btn_guia_siguiente_modal.hide()
         self.btn_guia_autovolcar = QPushButton("⚡ Auto-volcar todos")
         self.btn_guia_autovolcar.setProperty("class", "primaryBtn")
-        self.btn_guia_autovolcar.setToolTip("Recorre automáticamente todos los alumnos desde esta ficha con ritmo pausado y se detiene en la última ficha")
+        self.btn_guia_autovolcar.setToolTip(
+            "Recorre automáticamente todos los alumnos desde esta ficha, pulsa «Guardar y continuar» y «Salir» en el último, y recuerda pulsar el tick (✓) superior derecho"
+        )
         self.btn_guia_autovolcar.clicked.connect(self._autovolcar_en_modal)
         self.btn_guia_autovolcar.hide()
         ng_btns.addWidget(self.btn_guia_prev)
@@ -627,10 +629,10 @@ class SenecaAssistantDialog(QDialog):
         act = self._actividad_actual()
         crit_sel = str(self.cmb_criterio.currentData() or "")
         fmt = self._formato_actual()
-        self.cmb_columna.setEnabled(crit_sel != CRITERIO_TODOS)
+        self.cmb_columna.setEnabled(True)
 
         if crit_sel == CRITERIO_TODOS:
-            self.lbl_criterio_desc.setText("Empareja cada código de criterio con la cabecera de su columna en Séneca.")
+            self.lbl_criterio_desc.setText("En tabla elige la columna de la actividad; en la ficha empareja cada criterio automáticamente.")
         elif crit_sel:
             self.lbl_criterio_desc.setText(self._descripcion_criterio_para_actividad(crit_sel, act))
         else:
@@ -1163,11 +1165,27 @@ class SenecaAssistantDialog(QDialog):
                 self.lbl_estado_volcado.setStyleSheet(
                     "background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; padding:9px; border-radius:6px; font-weight:700;"
                 )
+                if res.guardado_modal_pulsado and res.salir_modal_pulsado:
+                    detalle = (
+                        "Se pulsó «Guardar y continuar» y «Salir» en el último alumno. "
+                        "IMPORTANTE: pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas."
+                    )
+                    toast = "¡Pulsa el tick (✓) arriba a la derecha en Séneca para guardar!"
+                elif res.guardado_modal_pulsado:
+                    detalle = (
+                        "Se pulsó «Guardar y continuar» en el último alumno. "
+                        "IMPORTANTE: sal de la ficha si sigue abierta y pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
+                    )
+                    toast = "¡Sal de la ficha si sigue abierta y pulsa el tick (✓) arriba a la derecha para guardar!"
+                else:
+                    detalle = (
+                        "IMPORTANTE: pulsa «Guardar y continuar» y «Salir» en el último alumno, y después el tick (✓) arriba a la derecha o no se guardarán las notas."
+                    )
+                    toast = "¡Pulsa «Guardar y continuar», «Salir» y el tick (✓) arriba a la derecha para guardar!"
                 self.lbl_estado_volcado.setText(
-                    f"⚠️ {res.rellenados}/{res.filas_tabla_detectadas} fichas volcadas{omit_txt}. "
-                    "IMPORTANTE: sal de la ficha y, en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
+                    f"⚠️ {res.rellenados}/{res.filas_tabla_detectadas} fichas volcadas{omit_txt}. {detalle}"
                 )
-                self.on_toast("¡Sal de la ficha y pulsa el tick (✓) arriba a la derecha en Séneca para guardar!")
+                self.on_toast(toast)
                 return
             self.lbl_estado_volcado.setStyleSheet(
                 "background:#D1FAE5; color:#065F46; padding:8px; border-radius:6px; font-weight:600;"

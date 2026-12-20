@@ -474,9 +474,21 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(FormatoNotaSeneca.desde_valor("ENTERO"), FormatoNotaSeneca.ENTERO)
         self.assertEqual(FormatoNotaSeneca.desde_valor("desconocido"), FormatoNotaSeneca.COMA)
         self.assertEqual(FormatoNotaSeneca.desde_valor(None), FormatoNotaSeneca.COMA)
+        self.assertEqual(list(FormatoNotaSeneca)[0], FormatoNotaSeneca.COMA)
+        self.assertEqual(FormatoNotaSeneca.desde_valor("COMA").etiqueta, "Coma (8,5)")
         self.assertEqual(FormatoNotaSeneca.desde_valor("PUNTO").etiqueta, "Punto (8.5)")
+        self.assertEqual(seneca_assistant.formatear_nota(8.5, "COMA"), "8,5")
         self.assertEqual(seneca_assistant.formatear_nota(8.5, "PUNTO"), "8.5")
         self.assertEqual(seneca_assistant.formatear_nota(8.6, "ENTERO"), "9")
+
+        dlg_src = (Path(__file__).resolve().parent.parent / "cuaderno_zambrano" / "ui" / "seneca_assistant_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("self.cmb_columna.setEnabled(True)", dlg_src)
+        self.assertNotIn("self.cmb_columna.setEnabled(crit_sel != CRITERIO_TODOS)", dlg_src)
+        ext_src = (Path(__file__).resolve().parent.parent / "cuaderno_zambrano" / "assets" / "browser_extension" / "popup.js").read_text(encoding="utf-8")
+        self.assertIn('colRow.className = "col-row visible";', ext_src)
+        self.assertIn("cfgObj.criteriosActividad", ext_src)
+        py_src = (Path(__file__).resolve().parent.parent / "cuaderno_zambrano" / "seneca_assistant.py").read_text(encoding="utf-8")
+        self.assertIn("CFG.criterioSeleccionado === '__ALL__' && Array.isArray(CFG.criteriosActividad)", py_src)
 
     def test_duplicar_actividad_a_otro_grupo_solo_nombre_y_criterios_sin_notas(self) -> None:
         self.db.asegurar_criterios_precargados()
@@ -1206,9 +1218,6 @@ class CoreTests(unittest.TestCase):
 
         for label, src in (("linux", seneca_assistant.CORE_ENGINE_JS), ("extension", ext_js)):
             for removed in (
-                "findModalSaveAndContinueButton",
-                "saveModalAndFinish",
-                "guardar y continuar",
                 "autoGuardarModal",
             ):
                 self.assertNotIn(removed, src, msg=f"No debería quedar '{removed}' en {label}")
@@ -1216,7 +1225,11 @@ class CoreTests(unittest.TestCase):
                 "isVisibleFast",
                 "prepareStudentsCache",
                 "readActiveModalStudentFast",
+                "findModalSaveAndContinueButton",
+                "findModalExitButton",
+                "saveLastAndExitThenFinish",
                 "guardadoModalPulsado",
+                "salirModalPulsado",
                 "requiereConfirmacionTick",
                 "tick (✓)",
                 "__CZ_SENECA_CANCEL__",
@@ -1259,9 +1272,10 @@ class CoreTests(unittest.TestCase):
                 "maxColumnasDetectadas": 0,
                 "filasTablaDetectadas": 3,
                 "celdasActivadas": 0,
-                "modoPantalla": seneca_assistant.MODO_FICHA_ALUMNO,
+                "modoPantalla": seneca_assistant.MODO_MULTI_ALUMNO,
                 "esLoteFichas": True,
-                "guardadoModalPulsado": False,
+                "guardadoModalPulsado": True,
+                "salirModalPulsado": True,
                 "requiereConfirmacionTick": True,
             },
         })
@@ -1270,7 +1284,8 @@ class CoreTests(unittest.TestCase):
         assert parsed is not None and parsed.result is not None
         self.assertTrue(parsed.done)
         self.assertTrue(parsed.result.es_lote_fichas)
-        self.assertFalse(parsed.result.guardado_modal_pulsado)
+        self.assertTrue(parsed.result.guardado_modal_pulsado)
+        self.assertTrue(parsed.result.salir_modal_pulsado)
         self.assertTrue(parsed.result.requiere_confirmacion_tick)
         self.assertEqual(parsed.result.sin_nota_local, 1)
 
