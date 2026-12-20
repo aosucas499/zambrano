@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -57,7 +58,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -424,7 +424,7 @@ fun SenecaWebAssistantDialog(
             }
             popupWebView?.destroy()
             popupWebView = null
-            webViewRef?.destroy()
+            SenecaWebViewSession.release(webViewRef)
             webViewRef = null
         }
     }
@@ -804,7 +804,7 @@ fun SenecaWebAssistantDialog(
                                 }
                             }
 
-                            // Resumen + acciones secundarias (Vista previa / Copiar columna / Copiar script / Diagnóstico)
+                            // Resumen + acciones secundarias (Vista previa / Copiar columna / Diagnóstico)
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -853,29 +853,6 @@ fun SenecaWebAssistantDialog(
                                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Columna", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val js = SenecaWebAssistantHelper.generarScriptVolcado(
-                                                filas = filasVolcado,
-                                                actividadNombre = actividadActual?.nombre ?: "",
-                                                criterioSeleccionado = criterioSeleccionado,
-                                                criteriosActividad = criteriosActividad,
-                                                columnaIndice = columnaIndice,
-                                                mostrarToastEnPagina = true
-                                            )
-                                            copiarAlPortapapeles(context, "Script Séneca", js)
-                                            onMensaje("Script JS de volcado copiado al portapapeles")
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .height(36.dp)
-                                            .testTag("btn_copiar_script_seneca")
-                                    ) {
-                                        Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Script", style = MaterialTheme.typography.labelSmall)
                                     }
                                     OutlinedButton(
                                         onClick = ejecutarDiagnostico,
@@ -997,6 +974,8 @@ fun SenecaWebAssistantDialog(
                                 popupUrlTexto = ""
                                 errorCargaWeb = null
                                 urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
+                                SenecaWebViewSession.reset()
+                                webViewRef = null
                                 webViewSeed++
                             }
                         )
@@ -1079,6 +1058,8 @@ fun SenecaWebAssistantDialog(
                                         popupUrlTexto = ""
                                         errorCargaWeb = null
                                         urlTexto = SenecaWebAssistantHelper.URL_SENECA_PORTAL
+                                        SenecaWebViewSession.reset()
+                                        webViewRef = null
                                         webViewSeed++
                                     }
                                 )
@@ -1132,7 +1113,7 @@ fun SenecaWebAssistantDialog(
                             popupUrlTexto = ""
                         },
                         onRenderCrash = {
-                            webViewRef?.destroy()
+                            SenecaWebViewSession.reset()
                             webViewRef = null
                             errorCargaWeb = "El visor web se reinició por un error de memoria o renderizado."
                             webViewSeed++
@@ -2130,6 +2111,91 @@ private fun limpiarSesionYRecargar(webView: WebView?, onReset: () -> Unit) {
     onReset()
 }
 
+private class SenecaWebCallbacks(
+    var onWebViewTouched: () -> Unit = {},
+    var onUrlChanged: (String) -> Unit = {},
+    var onPageFinished: () -> Unit = {},
+    var onProgressChanged: (Int) -> Unit = {},
+    var onErrorCarga: (String) -> Unit = {},
+    var onClearError: () -> Unit = {},
+    var onPopupRequested: (WebView, String) -> Unit = { _, _ -> },
+    var onPopupUrlChanged: (String) -> Unit = {},
+    var onPopupClosed: () -> Unit = {},
+    var onRenderCrash: () -> Unit = {},
+    var onJsDialog: (SenecaJsDialogState) -> Unit = {}
+)
+
+private object SenecaWebViewSession {
+    private var contextWrapper: MutableContextWrapper? = null
+    private var cachedWebView: WebView? = null
+    private var callbacks = SenecaWebCallbacks()
+
+    fun acquire(
+        activityContext: Context,
+        initialUrl: String,
+        modoEscritorio: Boolean,
+        newCallbacks: SenecaWebCallbacks
+    ): Pair<WebView, Boolean> {
+        callbacks = newCallbacks
+        val appCtx = activityContext.applicationContext
+        val wrapper = contextWrapper ?: MutableContextWrapper(appCtx).also { contextWrapper = it }
+        wrapper.baseContext = activityContext
+
+        val existing = cachedWebView
+        if (existing != null) {
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            configurarUserAgentWebView(existing, modoEscritorio)
+            return existing to true
+        }
+
+        val created = crearWebViewConfigurado(
+            ctx = wrapper,
+            modoEscritorio = modoEscritorio,
+            onWebViewTouched = { callbacks.onWebViewTouched() },
+            onUrlChanged = { callbacks.onUrlChanged(it) },
+            onPageFinished = { callbacks.onPageFinished() },
+            onProgressChanged = { callbacks.onProgressChanged(it) },
+            onErrorCarga = { callbacks.onErrorCarga(it) },
+            onClearError = { callbacks.onClearError() },
+            onPopupRequested = { wv, url -> callbacks.onPopupRequested(wv, url) },
+            onPopupUrlChanged = { callbacks.onPopupUrlChanged(it) },
+            onPopupClosed = { callbacks.onPopupClosed() },
+            onRenderCrash = { callbacks.onRenderCrash() },
+            onJsDialog = { callbacks.onJsDialog(it) }
+        )
+        created.loadUrl(initialUrl)
+        cachedWebView = created
+        return created to false
+    }
+
+    fun release(webView: WebView?) {
+        val target = webView ?: cachedWebView
+        callbacks = SenecaWebCallbacks()
+        if (target != null && target === cachedWebView) {
+            (target.parent as? ViewGroup)?.removeView(target)
+        }
+        contextWrapper?.let { wrapper ->
+            wrapper.baseContext = wrapper.applicationContext
+        }
+    }
+
+    fun reset() {
+        callbacks = SenecaWebCallbacks()
+        val old = cachedWebView
+        cachedWebView = null
+        if (old != null) {
+            (old.parent as? ViewGroup)?.removeView(old)
+            try {
+                old.destroy()
+            } catch (_: Exception) {
+            }
+        }
+        contextWrapper?.let { wrapper ->
+            wrapper.baseContext = wrapper.applicationContext
+        }
+    }
+}
+
 @Composable
 private fun SenecaEmbeddedWebView(
     initialUrl: String,
@@ -2150,24 +2216,30 @@ private fun SenecaEmbeddedWebView(
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
-            crearWebViewConfigurado(
-                ctx = ctx,
+            val (wv, reused) = SenecaWebViewSession.acquire(
+                activityContext = ctx,
+                initialUrl = initialUrl,
                 modoEscritorio = modoEscritorio,
-                onWebViewTouched = onWebViewTouched,
-                onUrlChanged = onUrlChanged,
-                onPageFinished = onPageFinished,
-                onProgressChanged = onProgressChanged,
-                onErrorCarga = onErrorCarga,
-                onClearError = onClearError,
-                onPopupRequested = onPopupRequested,
-                onPopupUrlChanged = onPopupUrlChanged,
-                onPopupClosed = onPopupClosed,
-                onRenderCrash = onRenderCrash,
-                onJsDialog = onJsDialog
-            ).apply {
-                loadUrl(initialUrl)
-                onWebViewCreated(this)
+                newCallbacks = SenecaWebCallbacks(
+                    onWebViewTouched = onWebViewTouched,
+                    onUrlChanged = onUrlChanged,
+                    onPageFinished = onPageFinished,
+                    onProgressChanged = onProgressChanged,
+                    onErrorCarga = onErrorCarga,
+                    onClearError = onClearError,
+                    onPopupRequested = onPopupRequested,
+                    onPopupUrlChanged = onPopupUrlChanged,
+                    onPopupClosed = onPopupClosed,
+                    onRenderCrash = onRenderCrash,
+                    onJsDialog = onJsDialog
+                )
+            )
+            onWebViewCreated(wv)
+            if (reused) {
+                wv.url?.takeIf { it.isNotBlank() }?.let { onUrlChanged(it) }
+                wv.post { onPageFinished() }
             }
+            wv
         }
     )
 }

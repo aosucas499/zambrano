@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QTimer, Qt, QUrl
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -105,6 +106,85 @@ if HAS_WEBENGINE:
                 text=default_value,
             )
             return bool(ok), text
+
+
+    _SENECA_WEB_SESSION: dict[str, object] | None = None
+    _SENECA_QUIT_HOOK_INSTALLED = False
+
+    def _limpiar_sesion_web_seneca() -> None:
+        global _SENECA_WEB_SESSION
+        sess = _SENECA_WEB_SESSION
+        _SENECA_WEB_SESSION = None
+        if not sess:
+            return
+        view = sess.get("view")
+        page = sess.get("page")
+        profile = sess.get("profile")
+        if page is not None:
+            try:
+                page._owner_dialog = None  # type: ignore[attr-defined]
+            except Exception:
+                pass
+        if view is not None:
+            try:
+                view.setParent(None)
+            except Exception:
+                pass
+        if page is not None:
+            try:
+                page.deleteLater()
+            except Exception:
+                pass
+        if view is not None:
+            try:
+                view.deleteLater()
+            except Exception:
+                pass
+        if profile is not None:
+            try:
+                profile.deleteLater()
+            except Exception:
+                pass
+
+    def _obtener_sesion_web_seneca() -> tuple[QWebEngineProfile, SenecaWebEnginePage, QWebEngineView, bool]:
+        global _SENECA_WEB_SESSION, _SENECA_QUIT_HOOK_INSTALLED
+        app = QApplication.instance()
+        if app is not None and not _SENECA_QUIT_HOOK_INSTALLED:
+            try:
+                app.aboutToQuit.connect(_limpiar_sesion_web_seneca)
+                _SENECA_QUIT_HOOK_INSTALLED = True
+            except Exception:
+                pass
+        if _SENECA_WEB_SESSION is not None:
+            profile = _SENECA_WEB_SESSION["profile"]
+            page = _SENECA_WEB_SESSION["page"]
+            view = _SENECA_WEB_SESSION["view"]
+            return profile, page, view, True  # type: ignore[return-value]
+
+        profile_dir = (
+            Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+            / "cuaderno-zambrano"
+            / "web_profile"
+        )
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        profile = QWebEngineProfile("CuadernoZambranoSeneca")
+        profile.setPersistentStoragePath(str(profile_dir))
+        profile.setCachePath(str(profile_dir / "cache"))
+        profile.setPersistentCookiesPolicy(
+            QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+        )
+        profile.setHttpUserAgent(CHROME_LINUX_UA)
+
+        view = QWebEngineView()
+        page = SenecaWebEnginePage(profile, view, owner_dialog=None)
+        settings = page.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        view.setPage(page)
+
+        _SENECA_WEB_SESSION = {"profile": profile, "page": page, "view": view}
+        return profile, page, view, False
 
 
 class SenecaAssistantDialog(QDialog):
@@ -362,12 +442,7 @@ class SenecaAssistantDialog(QDialog):
         self.btn_copy_col = QPushButton("📋 Copiar columna")
         self.btn_copy_col.setProperty("class", "outlinedBtn")
         self.btn_copy_col.clicked.connect(self._copiar_columna)
-        self.btn_copy_js = QPushButton("JS Consola F12")
-        self.btn_copy_js.setProperty("class", "outlinedBtn")
-        self.btn_copy_js.setToolTip("Copia el script para pegarlo en la consola F12 de Chrome/Firefox")
-        self.btn_copy_js.clicked.connect(self._copiar_script_externo)
         row_ext.addWidget(self.btn_copy_col)
-        row_ext.addWidget(self.btn_copy_js)
         b_lay.addLayout(row_ext)
 
         l_lay.addWidget(bridge_box)
@@ -430,31 +505,14 @@ class SenecaAssistantDialog(QDialog):
         r_lay.addWidget(self.error_banner)
 
         self.web_view = None
+        self.web_page = None
+        self.web_profile = None
+        self._servicios_detenidos = False
         web_init_error: str | None = None
         if HAS_WEBENGINE:
             try:
-                profile_dir = (
-                    Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-                    / "cuaderno-zambrano"
-                    / "web_profile"
-                )
-                profile_dir.mkdir(parents=True, exist_ok=True)
-                self.web_profile = QWebEngineProfile("CuadernoZambranoSeneca", self)
-                self.web_profile.setPersistentStoragePath(str(profile_dir))
-                self.web_profile.setCachePath(str(profile_dir / "cache"))
-                self.web_profile.setPersistentCookiesPolicy(
-                    QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
-                )
-                self.web_profile.setHttpUserAgent(CHROME_LINUX_UA)
-
-                self.web_view = QWebEngineView(self)
-                self.web_page = SenecaWebEnginePage(self.web_profile, self.web_view, owner_dialog=self)
-                settings = self.web_page.settings()
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
-                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
-
-                self.web_view.setPage(self.web_page)
+                self.web_profile, self.web_page, self.web_view, reutilizada = _obtener_sesion_web_seneca()
+                self.web_page._owner_dialog = self
                 self.web_view.urlChanged.connect(self._on_url_changed)
                 self.web_view.loadProgress.connect(self._on_load_progress)
                 self.web_view.loadFinished.connect(self._on_load_finished)
@@ -464,10 +522,17 @@ class SenecaAssistantDialog(QDialog):
                 self.btn_reload.clicked.connect(self.web_view.reload)
                 self.btn_home_seneca.clicked.connect(lambda: self.web_view.setUrl(QUrl(URL_SENECA_PORTAL)))
                 self.btn_home_docente.clicked.connect(lambda: self.web_view.setUrl(QUrl(URL_PORTAL_DOCENTE)))
-                self.web_view.setUrl(QUrl(URL_SENECA_PORTAL))
+                url_actual = self.web_view.url().toString() if reutilizada else ""
+                if not reutilizada or not url_actual or url_actual == "about:blank":
+                    self.web_view.setUrl(QUrl(URL_SENECA_PORTAL))
+                else:
+                    self.txt_url.setText(url_actual)
                 r_lay.addWidget(self.web_view, 1)
+                self.web_view.show()
             except Exception as exc:
                 self.web_view = None
+                self.web_page = None
+                self.web_profile = None
                 web_init_error = str(exc)
 
         if self.web_view is None:
@@ -524,6 +589,9 @@ class SenecaAssistantDialog(QDialog):
         super().done(r)
 
     def _detener_servicios(self) -> None:
+        if getattr(self, "_servicios_detenidos", False):
+            return
+        self._servicios_detenidos = True
         self._detener_poll_job()
         for popup in list(self._popup_dialogs):
             try:
@@ -531,6 +599,30 @@ class SenecaAssistantDialog(QDialog):
             except Exception:
                 pass
         self._popup_dialogs.clear()
+        if self.web_page is not None:
+            try:
+                self.web_page.renderProcessTerminated.disconnect(self._on_render_process_terminated)
+            except Exception:
+                pass
+            try:
+                self.web_page._owner_dialog = None
+            except Exception:
+                pass
+        if self.web_view is not None:
+            for sig, slot in (
+                (self.web_view.urlChanged, self._on_url_changed),
+                (self.web_view.loadProgress, self._on_load_progress),
+                (self.web_view.loadFinished, self._on_load_finished),
+            ):
+                try:
+                    sig.disconnect(slot)
+                except Exception:
+                    pass
+            try:
+                self.web_view.hide()
+                self.web_view.setParent(None)
+            except Exception:
+                pass
         self.bridge.stop()
 
     def _detener_poll_job(self) -> None:
@@ -649,7 +741,6 @@ class SenecaAssistantDialog(QDialog):
             self.btn_volcar.setEnabled(False)
             self.btn_diagnostico.setEnabled(False)
             self.btn_copy_col.setEnabled(False)
-            self.btn_copy_js.setEnabled(False)
             self._sincronizar_bridge()
             return
 
@@ -673,7 +764,6 @@ class SenecaAssistantDialog(QDialog):
         self.btn_volcar.setEnabled((self.web_view is not None) and con_nota > 0 and not self._job_activo)
         self.btn_diagnostico.setEnabled((self.web_view is not None) and not self._job_activo)
         self.btn_copy_col.setEnabled(bool(self._filas_actuales))
-        self.btn_copy_js.setEnabled(con_nota > 0)
 
         self.preview_table.setRowCount(len(self._filas_actuales))
         for idx, fila in enumerate(self._filas_actuales):
@@ -1322,20 +1412,3 @@ class SenecaAssistantDialog(QDialog):
         )
         QGuiApplication.clipboard().setText(txt)
         self.on_toast("Columna de notas copiada al portapapeles")
-
-    def _copiar_script_externo(self) -> None:
-        act = self._actividad_actual()
-        if not act:
-            return
-        crit_sel = str(self.cmb_criterio.currentData() or "")
-        col_idx = int(self.cmb_columna.currentData() or 0)
-        js = seneca_assistant.generar_script_volcado(
-            filas=self._filas_actuales,
-            actividad_nombre=act.nombre,
-            criterio_seleccionado=crit_sel,
-            criterios_actividad=self._criterios_act_actual,
-            columna_indice=col_idx,
-            mostrar_toast_en_pagina=True,
-        )
-        QGuiApplication.clipboard().setText(js)
-        self.on_toast("Script JS copiado: pégalo en la consola (F12) de Chrome/Firefox en Séneca")
