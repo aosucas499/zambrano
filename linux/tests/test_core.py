@@ -1264,6 +1264,61 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(parsed.result.requiere_confirmacion_tick)
         self.assertEqual(parsed.result.sin_nota_local, 1)
 
+    def test_criterios_mismo_codigo_no_se_sobrescriben_por_area(self) -> None:
+        self.db.asegurar_criterios_precargados()
+        todos = self.db.get_todos_criterios()
+        ing_5 = self.db.get_criterios_filtrados("Inglés", "5ºA")
+        mat_5 = self.db.get_criterios_filtrados("Matemáticas", "5ºA")
+        self.assertTrue(len(ing_5) > 0)
+        self.assertTrue(len(mat_5) > 0)
+
+        ing_map = {c.codigo: c for c in ing_5}
+        mat_map = {c.codigo: c for c in mat_5}
+        self.assertIn("1.1.a", ing_map)
+        self.assertIn("1.2.a", ing_map)
+        self.assertIn("1.1.a", mat_map)
+        self.assertNotEqual(ing_map["1.1.a"].descripcion, mat_map["1.1.a"].descripcion)
+        self.assertNotEqual(ing_map["1.2.a"].descripcion, mat_map["1.2.a"].descripcion)
+
+        # Un dict indexado solo por código sobre get_todos_criterios() sufre colisión (Matemáticas pisa Inglés)
+        naive_map = {c.codigo: c for c in todos}
+        self.assertEqual(naive_map["1.1.a"].area, "Matemáticas")
+
+        # Verificar que evaluacion_view.py ya no pasa get_todos_criterios() a los diálogos
+        ui_dir = Path(__file__).resolve().parents[1] / "cuaderno_zambrano" / "ui"
+        ev_src = (ui_dir / "evaluacion_view.py").read_text(encoding="utf-8")
+        self.assertNotIn("get_todos_criterios()", ev_src)
+
+        dlg_src = (ui_dir / "dialogs.py").read_text(encoding="utf-8")
+        self.assertIn("resolver_criterio_para_actividad", dlg_src)
+
+        sen_src = (ui_dir / "seneca_assistant_dialog.py").read_text(encoding="utf-8")
+        self.assertIn("def _descripcion_criterio_para_actividad(", sen_src)
+
+        # Si PySide6 está disponible, verificar en ejecución resolver_criterio_para_actividad con la lista completa
+        try:
+            from cuaderno_zambrano.ui.dialogs import resolver_criterio_para_actividad
+
+            act_ing = ActividadEvaluacion(
+                nombre="Listening 1",
+                area="Inglés",
+                curso="5º",
+                grupo="5ºA",
+                unidadSda="SA1",
+                criteriosCodigosJson='["1.1.a","1.2.a"]',
+            )
+            res_11 = resolver_criterio_para_actividad("1.1.a", act_ing, todos)
+            res_12 = resolver_criterio_para_actividad("1.2.a", act_ing, todos)
+            self.assertIsNotNone(res_11)
+            self.assertIsNotNone(res_12)
+            assert res_11 is not None and res_12 is not None
+            self.assertEqual(res_11.area, "Inglés")
+            self.assertEqual(res_12.area, "Inglés")
+            self.assertEqual(res_11.descripcion, ing_map["1.1.a"].descripcion)
+            self.assertEqual(res_12.descripcion, ing_map["1.2.a"].descripcion)
+        except ImportError:
+            pass
+
 
 if __name__ == "__main__":
     unittest.main()

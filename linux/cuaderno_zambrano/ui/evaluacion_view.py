@@ -407,7 +407,10 @@ class EvaluacionView(QWidget):
         if row < len(self._alumnos_cache) and 0 <= act_idx < len(self._actividades_cache):
             al = self._alumnos_cache[row]
             act = self._actividades_cache[act_idx]
-            criterios = self.db.get_todos_criterios()
+            criterios = self.db.get_criterios_filtrados(
+                act.area or self.area_seleccionada,
+                act.grupo or self.grupo_seleccionado,
+            )
             notas = self.db.get_todas_notas_directo()
 
             def _guardar_y_navegar(alumno_previo: Alumno, mapa_notas, _nuevo: Alumno):
@@ -481,7 +484,7 @@ class EvaluacionView(QWidget):
     def _abrir_asistente_seneca(self):
         alumnos = self.db.get_alumnos_evaluacion(self.grupo_seleccionado)
         actividades = self.db.get_actividades_sda(self.unidad_sda, self.grupo_seleccionado, self.area_seleccionada)
-        criterios = self.db.get_todos_criterios()
+        criterios = self.db.get_criterios_filtrados(self.area_seleccionada, self.grupo_seleccionado)
         notas = self.db.get_todas_notas_directo()
         dlg = SenecaAssistantDialog(
             unidad_sda=self.unidad_sda,
@@ -627,14 +630,13 @@ class EvaluacionView(QWidget):
             criterios=criterios,
             filas_globales=filas,
         )
-        todos_criterios = self.db.get_todos_criterios()
         dlg = SenecaAssistantDialog(
             unidad_sda="GLOBAL",
             area=self.area_seleccionada,
             grupo=self.grupo_seleccionado,
             alumnos=alumnos,
             actividades=acts_globales,
-            criterios_catalogo=todos_criterios,
+            criterios_catalogo=criterios,
             notas=notas_globales,
             on_toast=self.on_toast,
             parent=self,

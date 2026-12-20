@@ -41,6 +41,7 @@ import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
 import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
+import com.example.util.ActividadEdicionHelper
 import org.json.JSONArray
 import java.util.Locale
 
@@ -217,13 +218,18 @@ fun CalificarAlumnoDialog(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
 
+                val criteriosActividadResueltos = remember(actividad.id, actividad.area, actividad.curso, actividad.grupo, criteriosCatalogo) {
+                    ActividadEdicionHelper.filtrarCriteriosParaActividad(actividad, criteriosCatalogo)
+                }
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 300.dp)
                 ) {
                     items(codigosCriterios) { cod ->
-                        val criterio = criteriosCatalogo.find { it.codigo == cod }
+                        val criterio = criteriosActividadResueltos.find { it.codigo == cod }
+                            ?: criteriosCatalogo.find { it.codigo == cod }
                         val desc = criterio?.descripcion ?: ""
                         val textoNota = mapaNotas[cod] ?: ""
 

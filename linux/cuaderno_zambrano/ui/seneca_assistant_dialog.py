@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import seneca_assistant, seneca_bridge
+from .. import csv_parser, seneca_assistant, seneca_bridge
 from ..models import ActividadEvaluacion, Alumno, CriterioEvaluacion, NotaEvaluacion
 from ..seneca_assistant import (
     CRITERIO_TODOS,
@@ -126,6 +126,7 @@ class SenecaAssistantDialog(QDialog):
         self.grupo = grupo
         self.alumnos = alumnos
         self.actividades = actividades
+        self.criterios_catalogo_lista = list(criterios_catalogo)
         self.criterios_catalogo = {c.codigo: c for c in criterios_catalogo}
         self.notas = notas
         self.on_toast = on_toast
@@ -585,6 +586,45 @@ class SenecaAssistantDialog(QDialog):
         self.cmb_criterio.blockSignals(False)
         self._refrescar_preview()
 
+    def _descripcion_criterio_para_actividad(self, codigo: str, actividad: ActividadEvaluacion | None) -> str:
+        import re
+
+        candidatos = [c for c in self.criterios_catalogo_lista if c.codigo == codigo]
+        crit: CriterioEvaluacion | None = None
+        if len(candidatos) == 1:
+            crit = candidatos[0]
+        elif candidatos:
+            area_act = ((actividad.area if actividad else "") or self.area or "").strip()
+            area_norm = csv_parser.casar_area_con_catalogo(area_act).lower() if area_act else ""
+            curso_raw = (
+                ((actividad.curso if actividad else "") or "").strip()
+                or csv_parser.extraer_curso_numero((actividad.grupo if actividad else "") or self.grupo or "")
+            )
+            m_act = re.search(r"(\d+)", curso_raw)
+            num_act = m_act.group(1) if m_act else ""
+
+            por_area = [
+                c for c in candidatos
+                if area_act and (
+                    c.area.strip().lower() == area_act.lower()
+                    or csv_parser.casar_area_con_catalogo(c.area).lower() == area_norm
+                )
+            ]
+            if por_area:
+                if num_act:
+                    for c in por_area:
+                        m_c = re.search(r"(\d+)", c.curso or "")
+                        if m_c and m_c.group(1) == num_act:
+                            crit = c
+                            break
+                if crit is None:
+                    crit = por_area[0]
+            else:
+                crit = candidatos[0]
+        if crit is None:
+            crit = self.criterios_catalogo.get(codigo)
+        return crit.descripcion if crit else ""
+
     def _refrescar_preview(self) -> None:
         act = self._actividad_actual()
         crit_sel = str(self.cmb_criterio.currentData() or "")
@@ -593,8 +633,8 @@ class SenecaAssistantDialog(QDialog):
 
         if crit_sel == CRITERIO_TODOS:
             self.lbl_criterio_desc.setText("Empareja cada código de criterio con la cabecera de su columna en Séneca.")
-        elif crit_sel and crit_sel in self.criterios_catalogo:
-            self.lbl_criterio_desc.setText(self.criterios_catalogo[crit_sel].descripcion)
+        elif crit_sel:
+            self.lbl_criterio_desc.setText(self._descripcion_criterio_para_actividad(crit_sel, act))
         else:
             self.lbl_criterio_desc.setText("")
 

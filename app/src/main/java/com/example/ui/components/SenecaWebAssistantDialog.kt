@@ -116,6 +116,7 @@ import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
 import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
+import com.example.util.ActividadEdicionHelper
 import com.example.util.FormatoNotaSeneca
 import com.example.util.SenecaColumnaDetectada
 import com.example.util.SenecaDiagnosticoResultado
@@ -210,8 +211,11 @@ fun SenecaWebAssistantDialog(
     var escaneandoColumnas by remember { mutableStateOf(false) }
     var alumnoGuiaIdx by remember { mutableIntStateOf(0) }
 
-    val critDescMap = remember(criteriosCatalogo) {
-        criteriosCatalogo.associate { it.codigo to it.descripcion }
+    val critDescMap = remember(actividadActual?.id, actividadActual?.area, actividadActual?.curso, actividadActual?.grupo, criteriosCatalogo) {
+        val filtrados = actividadActual?.let {
+            ActividadEdicionHelper.filtrarCriteriosParaActividad(it, criteriosCatalogo)
+        } ?: criteriosCatalogo
+        filtrados.associate { it.codigo to it.descripcion }
     }
 
     val filasVolcado = remember(alumnos, actividadActual, criteriosActividad, notas, formatoSeleccionado) {

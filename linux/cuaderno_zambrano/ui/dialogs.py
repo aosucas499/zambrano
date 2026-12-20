@@ -30,6 +30,43 @@ from ..database import DatabaseManager
 from ..models import ActividadEvaluacion, Alumno, CriterioEvaluacion, DiarioClase, HorarioSlot, NotaEvaluacion
 
 
+def resolver_criterio_para_actividad(
+    codigo: str,
+    actividad: ActividadEvaluacion,
+    criterios_catalogo: list[CriterioEvaluacion],
+) -> CriterioEvaluacion | None:
+    """Busca un criterio por código priorizando el área y curso de la actividad."""
+    import re
+
+    candidatos = [c for c in criterios_catalogo if c.codigo == codigo]
+    if not candidatos:
+        return None
+    if len(candidatos) == 1:
+        return candidatos[0]
+
+    area_act = (actividad.area or "").strip()
+    area_norm = csv_parser.casar_area_con_catalogo(area_act).lower() if area_act else ""
+    curso_raw = (actividad.curso or "").strip() or csv_parser.extraer_curso_numero(actividad.grupo or "")
+    m_act = re.search(r"(\d+)", curso_raw)
+    num_act = m_act.group(1) if m_act else ""
+
+    por_area = [
+        c for c in candidatos
+        if area_act and (
+            c.area.strip().lower() == area_act.lower()
+            or csv_parser.casar_area_con_catalogo(c.area).lower() == area_norm
+        )
+    ]
+    if por_area:
+        if num_act:
+            for c in por_area:
+                m_c = re.search(r"(\d+)", c.curso or "")
+                if m_c and m_c.group(1) == num_act:
+                    return c
+        return por_area[0]
+    return candidatos[0]
+
+
 class EditClaseDialog(QDialog):
     def __init__(self, clase: DiarioClase, parent: QWidget | None = None):
         super().__init__(parent)
@@ -674,7 +711,11 @@ class CalificarAlumnoDialog(QDialog):
         except Exception:
             codigos = []
 
-        crit_map = {c.codigo: c for c in criterios_catalogo}
+        crit_map = {
+            cod: c
+            for cod in codigos
+            if (c := resolver_criterio_para_actividad(cod, actividad, criterios_catalogo)) is not None
+        }
         self.inputs: dict[str, QLineEdit] = {}
 
         scroll = QScrollArea()
