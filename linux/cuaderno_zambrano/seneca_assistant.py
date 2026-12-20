@@ -232,7 +232,6 @@ def construir_payload_dict(
     columna_indice: int = 0,
     mostrar_toast_en_pagina: bool = False,
     target_student_name: str = "",
-    auto_guardar_modal: bool = True,
 ) -> dict:
     return {
         "actividadNombre": actividad_nombre,
@@ -241,7 +240,6 @@ def construir_payload_dict(
         "columnaIndice": int(columna_indice),
         "mostrarToastEnPagina": bool(mostrar_toast_en_pagina),
         "targetStudentName": target_student_name,
-        "autoGuardarModal": bool(auto_guardar_modal),
         "alumnos": [
             {
                 "nombreSeneca": f.nombre_seneca,
@@ -359,7 +357,6 @@ def generar_script_auto_modal(
     criterios_actividad: list[str],
     columna_indice: int = 0,
     mostrar_toast_en_pagina: bool = True,
-    auto_guardar_modal: bool = True,
 ) -> str:
     payload = construir_payload_dict(
         filas=filas,
@@ -368,7 +365,6 @@ def generar_script_auto_modal(
         criterios_actividad=criterios_actividad,
         columna_indice=columna_indice,
         mostrar_toast_en_pagina=mostrar_toast_en_pagina,
-        auto_guardar_modal=auto_guardar_modal,
     )
     payload_json = json.dumps(payload, ensure_ascii=False)
     return _build_injector_script(payload_json, mode="AUTO_FILL_MODAL")
@@ -609,17 +605,25 @@ CORE_ENGINE_JS = r"""
       function tokens(s) {
         return norm(s).split(' ').filter(function(t) { return t.length >= 2; });
       }
-      function isVisible(el) {
+      function isVisibleFast(el) {
         if (!el || el.nodeType !== 1) return false;
         if (el.hidden) return false;
+        var st = el.style;
+        if (st && (st.display === 'none' || st.visibility === 'hidden')) return false;
+        if (el.offsetWidth === 0 && el.offsetHeight === 0 && (!el.getClientRects || el.getClientRects().length === 0)) {
+          return false;
+        }
+        return true;
+      }
+      function isVisible(el) {
+        if (!isVisibleFast(el)) return false;
         try {
-          if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
+          if (el.offsetWidth !== undefined && el.offsetHeight !== undefined && (el.offsetWidth > 0 || el.offsetHeight > 0)) {
+            return true;
+          }
           var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
           var cs = win.getComputedStyle ? win.getComputedStyle(el) : null;
           if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
-          if (el.offsetWidth === 0 && el.offsetHeight === 0 && (!el.getClientRects || el.getClientRects().length === 0)) {
-            return false;
-          }
         } catch (e) {}
         return true;
       }
@@ -635,7 +639,7 @@ CORE_ENGINE_JS = r"""
           if (node.nodeType !== 1) return;
           var tag = (node.tagName || '').toLowerCase();
           if (tag === 'script' || tag === 'style' || tag === 'datalist' || tag === 'template') return;
-          if (!isVisible(node)) return;
+          if (!isVisibleFast(node)) return;
           if (tag === 'select') {
             var idx = node.selectedIndex;
             if (idx >= 0 && node.options && node.options[idx]) {
@@ -658,7 +662,7 @@ CORE_ENGINE_JS = r"""
         walk(rootEl);
         return cleanRawLabel(parts.join(' '));
       }
-      function collectRoots() {
+      function collectRoots(includeShadows) {
         var roots = [];
         var seenRoots = [];
         var blockedFrames = 0;
@@ -679,7 +683,9 @@ CORE_ENGINE_JS = r"""
             if (!win || !win.document || seenRoots.indexOf(win.document) !== -1) return;
             seenRoots.push(win.document);
             roots.push(win.document);
-            walkElementShadows(win.document);
+            if (includeShadows) {
+              walkElementShadows(win.document);
+            }
             var frames = win.document.querySelectorAll('iframe, frame');
             for (var i = 0; i < frames.length; i++) {
               try {
@@ -737,14 +743,32 @@ CORE_ENGINE_JS = r"""
       function getRowText(row) {
         return String(row.innerText || row.textContent || '');
       }
+      function prepareStudentsCache(alumnos) {
+        if (!Array.isArray(alumnos)) return [];
+        for (var i = 0; i < alumnos.length; i++) {
+          var al = alumnos[i];
+          if (!al || al._czNormReady) continue;
+          al._nieTrim = String(al.nie || '').trim();
+          al._normSeneca = norm(al.nombreSeneca);
+          al._normCompleto = norm(al.nombreCompleto);
+          al._tokens = tokens(al.nombreSeneca);
+          al._czNormReady = true;
+        }
+        return alumnos;
+      }
       function matchStudentInText(textNorm, textRaw, al) {
-        var nie = String(al.nie || '').trim();
-        if (nie.length >= 4 && textRaw.indexOf(nie) !== -1) return true;
-        var n1 = norm(al.nombreSeneca);
-        var n2 = norm(al.nombreCompleto);
-        if (n1 && textNorm.indexOf(n1) !== -1) return true;
-        if (n2 && textNorm.indexOf(n2) !== -1) return true;
-        var toks = tokens(al.nombreSeneca);
+        if (!al) return false;
+        if (!al._czNormReady) {
+          al._nieTrim = String(al.nie || '').trim();
+          al._normSeneca = norm(al.nombreSeneca);
+          al._normCompleto = norm(al.nombreCompleto);
+          al._tokens = tokens(al.nombreSeneca);
+          al._czNormReady = true;
+        }
+        if (al._nieTrim.length >= 4 && textRaw.indexOf(al._nieTrim) !== -1) return true;
+        if (al._normSeneca && textNorm.indexOf(al._normSeneca) !== -1) return true;
+        if (al._normCompleto && textNorm.indexOf(al._normCompleto) !== -1) return true;
+        var toks = al._tokens;
         if (toks.length >= 2) {
           var hits = 0;
           for (var i = 0; i < toks.length; i++) {
@@ -753,6 +777,34 @@ CORE_ENGINE_JS = r"""
           if (hits === toks.length) return true;
         }
         return false;
+      }
+      function readActiveModalStudentFast(modalEl, alumnos) {
+        var list = prepareStudentsCache(alumnos);
+        if (!modalEl || list.length === 0) return { alive: false, student: null };
+        if (modalEl.isConnected === false || !isVisibleFast(modalEl)) {
+          return { alive: false, student: null };
+        }
+        var rawTxt = '';
+        if (modalEl.querySelector) {
+          var s2Cont = modalEl.querySelector('#select2-selecbuscadoralumnado-container, [id*="selecbuscadoralumnado-container"]');
+          if (s2Cont && isVisibleFast(s2Cont)) {
+            rawTxt = cleanRawLabel(s2Cont.textContent || s2Cont.innerText || '');
+          }
+          if (!rawTxt) {
+            var sel = modalEl.querySelector('#selecbuscadoralumnado, select[id*="alumn"]');
+            if (sel && sel.options && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex]) {
+              rawTxt = cleanRawLabel(sel.options[sel.selectedIndex].text || sel.options[sel.selectedIndex].label || '');
+            }
+          }
+        }
+        if (!rawTxt) return { alive: true, student: null, needsFullScan: true };
+        var normTxt = norm(rawTxt);
+        for (var i = 0; i < list.length; i++) {
+          if (matchStudentInText(normTxt, rawTxt, list[i])) {
+            return { alive: true, student: list[i], needsFullScan: false };
+          }
+        }
+        return { alive: true, student: null, needsFullScan: true };
       }
       function isStudentSelectorControl(el, alumnos) {
         if (!el) return false;
@@ -952,42 +1004,6 @@ CORE_ENGINE_JS = r"""
         if (!modalEl) return null;
         var parentModal = modalEl.closest ? modalEl.closest('.modal-dialog, .modal-content, .ui-dialog, [role="dialog"], [id^="popup-dinamico-"]') : null;
         return parentModal || modalEl;
-      }
-      function findModalSaveAndContinueButton(scopeEl) {
-        var candidates = [];
-        if (scopeEl) {
-          candidates.push(scopeEl);
-          var outer = getModalSearchScope(scopeEl);
-          if (outer && outer !== scopeEl) candidates.push(outer);
-        }
-        var excludeRe = /(^|\s)(salir|cerrar|cancel|cancelar|borr|borrar|limpiar|anterior|siguiente|prev|next|atras|back|descartar|close|delete|exit)(\s|$)/;
-        for (var c = 0; c < candidates.length; c++) {
-          var root = candidates[c];
-          if (!root || !root.querySelectorAll) continue;
-          var rawBtns = root.querySelectorAll('button, [role="button"], a, input[type="button"], input[type="submit"]');
-          var saveAndContinue = [];
-          var plainSave = [];
-          for (var i = 0; i < rawBtns.length; i++) {
-            var btn = rawBtns[i];
-            if (!isVisible(btn) || isDisabledControlButton(btn)) continue;
-            var labelNorm = norm(
-              (btn.innerText || btn.textContent || btn.value || '') + ' ' +
-              (btn.getAttribute('aria-label') || '') + ' ' +
-              (btn.getAttribute('title') || '') + ' ' +
-              (btn.getAttribute('data-original-title') || '') + ' ' +
-              (btn.getAttribute('data-bs-original-title') || '')
-            );
-            if (!labelNorm || excludeRe.test(labelNorm)) continue;
-            if (labelNorm.indexOf('guardar y continuar') !== -1 || (labelNorm.indexOf('guardar') !== -1 && labelNorm.indexOf('continuar') !== -1)) {
-              saveAndContinue.push(btn);
-            } else if (/(^|\s)guardar(\s|$)/.test(labelNorm)) {
-              plainSave.push(btn);
-            }
-          }
-          if (saveAndContinue.length > 0) return saveAndContinue[saveAndContinue.length - 1];
-          if (plainSave.length === 1) return plainSave[0];
-        }
-        return null;
       }
       function countGradeControlsInScope(scopeEl, alumnos) {
         var ctrls = getEditableControls(scopeEl);
@@ -1604,9 +1620,9 @@ CORE_ENGINE_JS = r"""
           return (idx + 1) + ') ' + it.debugLabel;
         }).join(' | ');
       }
-      function scanSenecaScreen(CFG) {
-        var collected = collectRoots();
-        var alumnos = Array.isArray(CFG.alumnos) ? CFG.alumnos : [];
+      function scanSenecaScreen(CFG, includeShadows) {
+        var collected = collectRoots(Boolean(includeShadows));
+        var alumnos = prepareStudentsCache(Array.isArray(CFG.alumnos) ? CFG.alumnos : []);
         var activeModal = findActiveStudentModal(collected.roots, alumnos);
         if (activeModal) {
           return {
@@ -1793,8 +1809,9 @@ CORE_ENGINE_JS = r"""
             target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
           }
         } catch (e) {}
-        var evts = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-        if (useDblClick) evts.push('dblclick');
+        var evts = ['pointerdown', 'mousedown', 'pointerup', 'mouseup'];
+        var hasNativeClick = (typeof target.click === 'function');
+        if (!hasNativeClick) evts.push('click');
         for (var i = 0; i < evts.length; i++) {
           try {
             var EvtCtor = evts[i].indexOf('pointer') === 0 && win.PointerEvent ? win.PointerEvent : win.MouseEvent;
@@ -1803,7 +1820,15 @@ CORE_ENGINE_JS = r"""
             try { target.dispatchEvent(new win.Event(evts[i], { bubbles: true })); } catch (e2) {}
           }
         }
-        try { if (typeof target.click === 'function') target.click(); } catch (e) {}
+        if (hasNativeClick) {
+          try { target.click(); } catch (e) {}
+        }
+        if (useDblClick) {
+          try {
+            var DblCtor = win.MouseEvent || win.Event;
+            target.dispatchEvent(new DblCtor('dblclick', { bubbles: true, cancelable: true, view: win }));
+          } catch (e) {}
+        }
         try { if (typeof target.focus === 'function') target.focus(); } catch (e) {}
       }
       function findSpawnedControl(cell, doc, beforeActive) {
@@ -2139,8 +2164,10 @@ CORE_ENGINE_JS = r"""
           window.__CZ_SENECA_JOB__ = doneErr;
           return doneErr;
         }
+        var alumnosCache = prepareStudentsCache(Array.isArray(CFG.alumnos) ? CFG.alumnos : []);
         var prevStudent = scan.alumnoDetectadoEnFicha || '';
         var prevNorm = norm(prevStudent);
+        var modalEl = scan._activeModalEl || null;
         var state = {
           id: Date.now() + '_next_modal',
           done: false,
@@ -2153,12 +2180,23 @@ CORE_ENGINE_JS = r"""
         window.__CZ_SENECA_JOB__ = state;
         dispatchClickSequence(scan._nextBtn, false);
         var elapsed = 0;
+        var pollCount = 0;
         function pollNextModal() {
           if (window.__CZ_SENECA_JOB__ !== state) return;
-          elapsed += 80;
-          var sNow = scanSenecaScreen(CFG);
-          var newName = sNow.alumnoDetectadoEnFicha || '';
-          var changed = sNow.modoPantalla === 'FICHA_ALUMNO' && newName && norm(newName) !== prevNorm;
+          elapsed += 250;
+          pollCount++;
+          var newName = '';
+          var modalOpen = true;
+          var fast = modalEl ? readActiveModalStudentFast(modalEl, alumnosCache) : { alive: false, needsFullScan: true };
+          if (fast.alive && fast.student) {
+            newName = fast.student.nombreSeneca || '';
+          } else if (fast.needsFullScan || !fast.alive || pollCount % 3 === 0) {
+            var sNow = scanSenecaScreen(CFG);
+            modalOpen = sNow.modoPantalla === 'FICHA_ALUMNO';
+            if (sNow._activeModalEl) modalEl = sNow._activeModalEl;
+            newName = sNow.alumnoDetectadoEnFicha || '';
+          }
+          var changed = modalOpen && newName && norm(newName) !== prevNorm;
           if (changed) {
             setTimeout(function() {
               if (window.__CZ_SENECA_JOB__ !== state) return;
@@ -2186,10 +2224,11 @@ CORE_ENGINE_JS = r"""
               state.rellenados = resFill.rellenados || 0;
               state.progressText = 'Completado';
               state.result = resFill;
-            }, 60);
+            }, 350);
             return;
           }
-          if (elapsed >= 1600) {
+          if (elapsed >= 6000) {
+            var sEnd = scanSenecaScreen(CFG);
             state.done = true;
             state.processed = 1;
             state.progressText = 'Completado';
@@ -2203,17 +2242,17 @@ CORE_ENGINE_JS = r"""
               maxColumnasDetectadas: 0,
               filasTablaDetectadas: 1,
               celdasActivadas: 0,
-              modoPantalla: sNow.modoPantalla,
-              alumnoDetectadoEnFicha: sNow.alumnoDetectadoEnFicha || prevStudent,
-              puedeAvanzarEnFicha: Boolean(sNow.puedeAvanzarEnFicha),
-              columnasDetectadas: sNow.columnas,
+              modoPantalla: sEnd.modoPantalla,
+              alumnoDetectadoEnFicha: sEnd.alumnoDetectadoEnFicha || prevStudent,
+              puedeAvanzarEnFicha: Boolean(sEnd.puedeAvanzarEnFicha),
+              columnasDetectadas: sEnd.columnas,
               mensajeError: 'No cambió al siguiente alumno al pulsar > (puede que sea el último de la lista).'
             };
             return;
           }
-          setTimeout(pollNextModal, 80);
+          setTimeout(pollNextModal, 250);
         }
-        setTimeout(pollNextModal, 80);
+        setTimeout(pollNextModal, 250);
         return state;
       }
       function startAutoModalJob(CFG) {
@@ -2251,7 +2290,7 @@ CORE_ENGINE_JS = r"""
           return doneNotModal;
         }
 
-        var alumnosArr = Array.isArray(CFG.alumnos) ? CFG.alumnos : [];
+        var alumnosArr = prepareStudentsCache(Array.isArray(CFG.alumnos) ? CFG.alumnos : []);
         var isAll = CFG.criterioSeleccionado === '__ALL__';
         var critsAct = Array.isArray(CFG.criteriosActividad) ? CFG.criteriosActividad : [];
         var totalConNotaCfg = 0;
@@ -2293,7 +2332,6 @@ CORE_ENGINE_JS = r"""
         };
         window.__CZ_SENECA_JOB__ = state;
 
-        var autoGuardar = CFG.autoGuardarModal !== false;
         var seenKeys = {};
         var missingNames = [];
         var sinNotaCnt = 0;
@@ -2301,30 +2339,17 @@ CORE_ENGINE_JS = r"""
         var lastStudentName = scan.alumnoDetectadoEnFicha || '';
         var lastModalEl = scan._activeModalEl || null;
 
-        function finishAuto(extraErr, lastScan, savedClicked, requireTick) {
+        function finishAuto(extraErr, lastScan) {
           var curScan = lastScan || scanSenecaScreen(CFG);
           var finalErr = (state.rellenados === 0)
             ? (extraErr || lastErrorMsg || 'No se pudo rellenar ninguna nota en las fichas recorridas.')
             : null;
-          var tickWarn = Boolean(requireTick);
-          var guardPulsado = Boolean(savedClicked);
-          if (CFG.mostrarToastEnPagina && state.rellenados > 0) {
-            if (guardPulsado) {
-              showPageToast(
-                'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s) y «Guardar y continuar» pulsado. IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas.',
-                true
-              );
-            } else if (tickWarn) {
-              showPageToast(
-                'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). Pulsa «Guardar y continuar» y después el tick (✓) arriba a la derecha o no se guardarán las notas.',
-                true
-              );
-            } else {
-              showPageToast(
-                'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). Pulsa «Guardar y continuar» y después el tick (✓) arriba a la derecha.',
-                false
-              );
-            }
+          var tickWarn = state.rellenados > 0;
+          if (CFG.mostrarToastEnPagina && tickWarn) {
+            showPageToast(
+              'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). IMPORTANTE: sal de la ficha y pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas.',
+              true
+            );
           }
           state.done = true;
           state.progressText = 'Completado';
@@ -2345,72 +2370,29 @@ CORE_ENGINE_JS = r"""
             notaEnFicha: state.rellenados + '/' + state.processed + ' fichas',
             puedeAvanzarEnFicha: Boolean(curScan.puedeAvanzarEnFicha),
             esLoteFichas: true,
-            guardadoModalPulsado: guardPulsado,
+            guardadoModalPulsado: false,
             requiereConfirmacionTick: tickWarn,
             columnasDetectadas: curScan.columnas || scan.columnas || [],
             mensajeError: finalErr
           };
         }
 
-        function saveModalAndFinish(sAtEnd) {
-          if (window.__CZ_SENECA_CANCEL__) {
-            finishAuto('Auto-volcado cancelado por el usuario.', sAtEnd, false, false);
-            return;
-          }
-          if (!autoGuardar || state.rellenados === 0) {
-            finishAuto(null, sAtEnd, false, false);
-            return;
-          }
-          var modalScope = (sAtEnd && sAtEnd._activeModalEl) || lastModalEl;
-          var saveBtn = findModalSaveAndContinueButton(modalScope);
-          if (!saveBtn) {
-            var collectedEnd = (sAtEnd && sAtEnd._collected) || collectRoots();
-            for (var ri = 0; ri < collectedEnd.roots.length; ri++) {
-              var dlg = collectedEnd.roots[ri].querySelector
-                ? collectedEnd.roots[ri].querySelector('[id^="popup-dinamico-"], .modal.show, .modal.in, .ui-dialog, [role="dialog"]')
-                : null;
-              if (dlg && isVisible(dlg)) {
-                saveBtn = findModalSaveAndContinueButton(dlg);
-                if (saveBtn) break;
-              }
-            }
-          }
-          if (!saveBtn) {
-            finishAuto(null, sAtEnd, false, true);
-            return;
-          }
-          state.progressText = 'Pulsando «Guardar y continuar»...';
-          dispatchClickSequence(saveBtn, false);
-          var closeElapsed = 0;
-          function pollModalClose() {
-            if (window.__CZ_SENECA_JOB__ !== state) return;
-            closeElapsed += 120;
-            var sAfter = scanSenecaScreen(CFG);
-            if (sAfter.modoPantalla !== 'FICHA_ALUMNO' || closeElapsed >= 1400) {
-              finishAuto(null, sAfter, true, true);
-              return;
-            }
-            setTimeout(pollModalClose, 120);
-          }
-          setTimeout(pollModalClose, 120);
-        }
-
-        function stepAutoModal() {
+        function stepAutoModal(preScanned) {
           if (window.__CZ_SENECA_JOB__ !== state) return;
           if (window.__CZ_SENECA_CANCEL__) {
-            finishAuto('Auto-volcado cancelado por el usuario.', null, false, false);
+            finishAuto('Auto-volcado cancelado por el usuario.', preScanned || null);
             return;
           }
-          var sNow = scanSenecaScreen(CFG);
+          var sNow = preScanned || scanSenecaScreen(CFG);
           if (sNow.modoPantalla !== 'FICHA_ALUMNO') {
-            finishAuto('La ficha modal se cerró durante el auto-volcado.', sNow, false, false);
+            finishAuto('La ficha modal se cerró durante el auto-volcado.', sNow);
             return;
           }
           if (sNow._activeModalEl) lastModalEl = sNow._activeModalEl;
           var curName = sNow.alumnoDetectadoEnFicha || '';
           var curKey = norm(curName);
           if (curKey && seenKeys[curKey]) {
-            saveModalAndFinish(sNow);
+            finishAuto(null, sNow);
             return;
           }
           if (curKey) seenKeys[curKey] = true;
@@ -2433,54 +2415,66 @@ CORE_ENGINE_JS = r"""
             ' (' + state.rellenados + ' rellenadas)';
 
           if (window.__CZ_SENECA_CANCEL__) {
-            finishAuto('Auto-volcado cancelado por el usuario.', sNow, false, false);
+            finishAuto('Auto-volcado cancelado por el usuario.', sNow);
             return;
           }
 
           var nextBtn = sNow._nextBtn;
           if (!nextBtn || (estTotal > 0 && state.processed >= estTotal)) {
-            saveModalAndFinish(sNow);
+            finishAuto(null, sNow);
             return;
           }
 
           dispatchClickSequence(nextBtn, false);
           var waitElapsed = 0;
+          var pollCount = 0;
           function pollNextAuto() {
             if (window.__CZ_SENECA_JOB__ !== state) return;
             if (window.__CZ_SENECA_CANCEL__) {
-              finishAuto('Auto-volcado cancelado por el usuario.', null, false, false);
+              finishAuto('Auto-volcado cancelado por el usuario.', null);
               return;
             }
-            waitElapsed += 120;
-            var sCheck = scanSenecaScreen(CFG);
-            var nextName = sCheck.alumnoDetectadoEnFicha || '';
+            waitElapsed += 300;
+            pollCount++;
+            var nextName = '';
+            var modalStillOpen = true;
+            var fallbackScan = null;
+            var fast = lastModalEl ? readActiveModalStudentFast(lastModalEl, alumnosArr) : { alive: false, needsFullScan: true };
+            if (fast.alive && fast.student) {
+              nextName = fast.student.nombreSeneca || '';
+            } else if (fast.needsFullScan || !fast.alive || pollCount % 4 === 0) {
+              fallbackScan = scanSenecaScreen(CFG);
+              modalStillOpen = fallbackScan.modoPantalla === 'FICHA_ALUMNO';
+              if (fallbackScan._activeModalEl) lastModalEl = fallbackScan._activeModalEl;
+              nextName = fallbackScan.alumnoDetectadoEnFicha || '';
+            }
             var nextKey = norm(nextName);
-            if (sCheck.modoPantalla === 'FICHA_ALUMNO' && nextKey && nextKey !== curKey) {
+            if (modalStillOpen && nextKey && nextKey !== curKey) {
               if (seenKeys[nextKey]) {
-                saveModalAndFinish(sCheck);
+                finishAuto(null, fallbackScan || null);
                 return;
               }
-              setTimeout(stepAutoModal, 250);
+              setTimeout(function() { stepAutoModal(null); }, 600);
               return;
             }
-            if (sCheck.modoPantalla !== 'FICHA_ALUMNO' && waitElapsed >= 600) {
-              finishAuto(null, sCheck, false, state.rellenados > 0);
+            if (!modalStillOpen && waitElapsed >= 900) {
+              finishAuto(null, fallbackScan || null);
               return;
             }
-            if (waitElapsed >= 4500) {
-              saveModalAndFinish(sCheck);
+            if (waitElapsed >= 8000) {
+              finishAuto(null, fallbackScan || null);
               return;
             }
-            setTimeout(pollNextAuto, 120);
+            setTimeout(pollNextAuto, 300);
           }
-          setTimeout(pollNextAuto, 120);
+          setTimeout(pollNextAuto, 300);
         }
 
-        setTimeout(stepAutoModal, 80);
+        setTimeout(function() { stepAutoModal(scan); }, 150);
         return state;
       }
       function diagnoseSenecaDom(CFG) {
-        var scan = scanSenecaScreen(CFG);
+        var scan = scanSenecaScreen(CFG, true);
         var collected = scan._collected;
         var allRows = scan._allRows;
         var tablesSet = [];

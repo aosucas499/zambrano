@@ -124,6 +124,8 @@ import com.example.util.SenecaEscaneoPantalla
 import com.example.util.SenecaVolcadoResultado
 import com.example.util.SenecaWebAssistantHelper
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -186,7 +188,6 @@ fun SenecaWebAssistantDialog(
     var resultadoVolcado by remember { mutableStateOf<SenecaVolcadoResultado?>(null) }
     var jobVolcadoActivo by remember { mutableStateOf(false) }
     var progresoVolcadoTexto by remember { mutableStateOf("") }
-    var autoGuardarModal by remember { mutableStateOf(true) }
     var diagnosticoResultado by remember { mutableStateOf<SenecaDiagnosticoResultado?>(null) }
     var mostrarDiagnosticoDialog by remember { mutableStateOf(false) }
     var ejecutandoDiagnostico by remember { mutableStateOf(false) }
@@ -292,9 +293,9 @@ fun SenecaWebAssistantDialog(
         }
         val startMs = System.currentTimeMillis()
         while (jobVolcadoActivo) {
-            delay(180)
+            delay(450)
             if (!jobVolcadoActivo) break
-            if (System.currentTimeMillis() - startMs > 120_000L) {
+            if (System.currentTimeMillis() - startMs > 180_000L) {
                 jobVolcadoActivo = false
                 progresoVolcadoTexto = ""
                 resultadoVolcado = SenecaVolcadoResultado(
@@ -303,39 +304,42 @@ fun SenecaWebAssistantDialog(
                 )
                 break
             }
-            wv.evaluateJavascript(SenecaWebAssistantHelper.generarScriptEstadoVolcado()) { raw ->
-                if (!jobVolcadoActivo) return@evaluateJavascript
-                val state = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
-                if (state != null) {
-                    if (state.progressText.isNotBlank()) {
-                        progresoVolcadoTexto = state.progressText
+            val raw = suspendCancellableCoroutine<String?> { cont ->
+                wv.evaluateJavascript(SenecaWebAssistantHelper.generarScriptEstadoVolcado()) { res ->
+                    if (cont.isActive) cont.resume(res)
+                }
+            }
+            if (!jobVolcadoActivo) break
+            val state = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
+            if (state != null) {
+                if (state.progressText.isNotBlank()) {
+                    progresoVolcadoTexto = state.progressText
+                }
+                if (state.done) {
+                    jobVolcadoActivo = false
+                    progresoVolcadoTexto = ""
+                    val parsedRes = state.result ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
+                    resultadoVolcado = parsedRes
+                    if (parsedRes.columnasDetectadas.isNotEmpty()) {
+                        columnasDetectadas = parsedRes.columnasDetectadas
                     }
-                    if (state.done) {
-                        jobVolcadoActivo = false
-                        progresoVolcadoTexto = ""
-                        val parsedRes = state.result ?: SenecaWebAssistantHelper.parsearResultadoVolcado(raw)
-                        resultadoVolcado = parsedRes
-                        if (parsedRes.columnasDetectadas.isNotEmpty()) {
-                            columnasDetectadas = parsedRes.columnasDetectadas
-                        }
-                        if (parsedRes.guardadoModalPulsado) {
-                            escaneoPantalla = SenecaEscaneoPantalla(
-                                modoPantalla = parsedRes.modoPantalla,
-                                columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
-                                alumnosEnTabla = parsedRes.filasTablaDetectadas,
-                                alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
-                                puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
-                            )
-                            onMensaje("¡Recuerda pulsar el tick (✓) arriba a la derecha en Séneca para guardar!")
-                        } else if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
-                            escaneoPantalla = SenecaEscaneoPantalla(
-                                modoPantalla = parsedRes.modoPantalla,
-                                columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
-                                alumnosEnTabla = parsedRes.filasTablaDetectadas,
-                                alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
-                                puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
-                            )
-                        }
+                    if (parsedRes.requiereConfirmacionTick && parsedRes.rellenados > 0) {
+                        escaneoPantalla = SenecaEscaneoPantalla(
+                            modoPantalla = parsedRes.modoPantalla,
+                            columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
+                            alumnosEnTabla = parsedRes.filasTablaDetectadas,
+                            alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                            puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
+                        )
+                        onMensaje("IMPORTANTE: sal de la ficha y pulsa el botón del tick (✓) arriba a la derecha en Séneca o no se guardarán las notas.")
+                    } else if (parsedRes.modoPantalla != SenecaWebAssistantHelper.MODO_NO_DETECTADO) {
+                        escaneoPantalla = SenecaEscaneoPantalla(
+                            modoPantalla = parsedRes.modoPantalla,
+                            columnas = parsedRes.columnasDetectadas.ifEmpty { columnasDetectadas },
+                            alumnosEnTabla = parsedRes.filasTablaDetectadas,
+                            alumnoDetectadoEnFicha = parsedRes.alumnoDetectadoEnFicha,
+                            puedeAvanzarEnFicha = parsedRes.puedeAvanzarEnFicha
+                        )
                     }
                 }
             }
@@ -353,8 +357,7 @@ fun SenecaWebAssistantDialog(
                 criterioSeleccionado = criterioSeleccionado,
                 criteriosActividad = criteriosActividad,
                 columnaIndice = columnaIndice,
-                mostrarToastEnPagina = true,
-                autoGuardarModal = autoGuardarModal
+                mostrarToastEnPagina = true
             )
             wv.evaluateJavascript(js) { raw ->
                 val jobState = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
@@ -1419,27 +1422,17 @@ fun SenecaWebAssistantDialog(
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                ) {
-                                    Checkbox(
-                                        checked = autoGuardarModal,
-                                        onCheckedChange = { autoGuardarModal = it },
-                                        modifier = Modifier.testTag("chk_autoguardar_modal_seneca")
-                                    )
-                                    Text(
-                                        text = "Guardar y continuar al terminar",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = "Recorre las fichas a ritmo pausado y se queda en la última.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Button(
                                     onClick = lanzarAutoVolcadoModal,
                                     enabled = actividadActual != null && conNotaCount > 0 && !jobVolcadoActivo,
@@ -1512,17 +1505,15 @@ fun SenecaWebAssistantDialog(
                             }
                             val textoRes = when {
                                 res.mensajeError != null -> res.mensajeError
-                                res.esLoteFichas && res.guardadoModalPulsado && res.requiereConfirmacionTick ->
-                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt y «Guardar y continuar» pulsado. IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
-                                res.esLoteFichas && !res.guardadoModalPulsado && res.requiereConfirmacionTick ->
-                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt. Pulsa «Guardar y continuar» en esta ventana y después el tick (✓) arriba a la derecha o no se guardarán las notas."
+                                res.esLoteFichas && res.requiereConfirmacionTick ->
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas volcadas$omitidosTxt. IMPORTANTE: sal de la ficha y pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas."
                                 res.esLoteFichas && res.ok ->
-                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas rellenadas$omitidosTxt. Revisa y pulsa «Guardar y continuar», y luego el tick (✓) arriba a la derecha."
+                                    "${res.rellenados}/${res.filasTablaDetectadas} fichas rellenadas$omitidosTxt. Revisa las notas, sal de la ficha y pulsa el tick (✓) arriba a la derecha."
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_FICHA_ALUMNO && res.ok ->
                                     if (res.puedeAvanzarEnFicha) {
-                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa 'Siguiente y volcar', 'Auto-volcar todos' o «Guardar y continuar»."
+                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa 'Siguiente y volcar' o 'Auto-volcar todos'."
                                     } else {
-                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Pulsa «Guardar y continuar» y luego el tick (✓) arriba a la derecha."
+                                        "Ficha de ${res.alumnoDetectadoEnFicha ?: "alumno"} rellenada (${res.notaEnFicha ?: ""}). Sal de la ficha y pulsa el tick (✓) arriba a la derecha para guardar."
                                     }
                                 res.modoPantalla == SenecaWebAssistantHelper.MODO_NAVEGACION_ALUMNO ->
                                     "Esta tabla abre la ficha del alumno al pulsar. Elige columna arriba y usa 'Abrir', o entra en una ficha y pulsa Volcar."

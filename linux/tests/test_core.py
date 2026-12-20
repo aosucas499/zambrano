@@ -1205,19 +1205,30 @@ class CoreTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         for label, src in (("linux", seneca_assistant.CORE_ENGINE_JS), ("extension", ext_js)):
-            for token in (
+            for removed in (
                 "findModalSaveAndContinueButton",
+                "saveModalAndFinish",
                 "guardar y continuar",
+                "autoGuardarModal",
+            ):
+                self.assertNotIn(removed, src, msg=f"No debería quedar '{removed}' en {label}")
+            for token in (
+                "isVisibleFast",
+                "prepareStudentsCache",
+                "readActiveModalStudentFast",
                 "guardadoModalPulsado",
                 "requiereConfirmacionTick",
                 "tick (✓)",
                 "__CZ_SENECA_CANCEL__",
-                "autoGuardarModal",
+                "8000",
             ):
                 self.assertIn(token, src, msg=f"Falta '{token}' en {label}")
 
+        for ext_token in ("leerEstadoJobEnFrame", "cancelarJobEnFrame", "autoPollInFlight"):
+            self.assertIn(ext_token, ext_js, msg=f"Falta '{ext_token}' en extension")
+
         self.assertIn("btnAutoVolcarModal", ext_html)
-        self.assertIn("chkAutoGuardarModal", ext_html)
+        self.assertNotIn("chkAutoGuardarModal", ext_html)
         self.assertIn("btnCancelarVolcado", ext_html)
 
         js_auto = seneca_assistant.generar_script_auto_modal(
@@ -1225,10 +1236,9 @@ class CoreTests(unittest.TestCase):
             actividad_nombre="Actividad 1",
             criterio_seleccionado="1.4.a",
             criterios_actividad=["1.4.a"],
-            auto_guardar_modal=True,
         )
         self.assertIn("AUTO_FILL_MODAL", js_auto)
-        self.assertIn('"autoGuardarModal": true', js_auto)
+        self.assertNotIn("autoGuardarModal", js_auto)
 
         js_cancel = seneca_assistant.generar_script_cancelar_volcado()
         self.assertIn("__CZ_SENECA_CANCEL__", js_cancel)
@@ -1249,9 +1259,9 @@ class CoreTests(unittest.TestCase):
                 "maxColumnasDetectadas": 0,
                 "filasTablaDetectadas": 3,
                 "celdasActivadas": 0,
-                "modoPantalla": seneca_assistant.MODO_MULTI_ALUMNO,
+                "modoPantalla": seneca_assistant.MODO_FICHA_ALUMNO,
                 "esLoteFichas": True,
-                "guardadoModalPulsado": True,
+                "guardadoModalPulsado": False,
                 "requiereConfirmacionTick": True,
             },
         })
@@ -1260,7 +1270,7 @@ class CoreTests(unittest.TestCase):
         assert parsed is not None and parsed.result is not None
         self.assertTrue(parsed.done)
         self.assertTrue(parsed.result.es_lote_fichas)
-        self.assertTrue(parsed.result.guardado_modal_pulsado)
+        self.assertFalse(parsed.result.guardado_modal_pulsado)
         self.assertTrue(parsed.result.requiere_confirmacion_tick)
         self.assertEqual(parsed.result.sin_nota_local, 1)
 

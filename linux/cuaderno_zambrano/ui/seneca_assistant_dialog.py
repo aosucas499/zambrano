@@ -139,9 +139,11 @@ class SenecaAssistantDialog(QDialog):
         self._alumno_guia_idx: int = 0
         self._popup_dialogs: list[QDialog] = []
         self._job_activo = False
+        self._poll_en_vuelo = False
+        self._scan_en_vuelo = False
         self._poll_ticks = 0
         self._poll_timer = QTimer(self)
-        self._poll_timer.setInterval(180)
+        self._poll_timer.setInterval(450)
         self._poll_timer.timeout.connect(self._poll_estado_volcado)
 
         self.bridge = SenecaBridgeServer()
@@ -279,7 +281,7 @@ class SenecaAssistantDialog(QDialog):
         self.btn_guia_siguiente_modal.hide()
         self.btn_guia_autovolcar = QPushButton("⚡ Auto-volcar todos")
         self.btn_guia_autovolcar.setProperty("class", "primaryBtn")
-        self.btn_guia_autovolcar.setToolTip("Recorre automáticamente todos los alumnos desde esta ficha y pulsa «Guardar y continuar» al finalizar")
+        self.btn_guia_autovolcar.setToolTip("Recorre automáticamente todos los alumnos desde esta ficha con ritmo pausado y se detiene en la última ficha")
         self.btn_guia_autovolcar.clicked.connect(self._autovolcar_en_modal)
         self.btn_guia_autovolcar.hide()
         ng_btns.addWidget(self.btn_guia_prev)
@@ -288,11 +290,6 @@ class SenecaAssistantDialog(QDialog):
         ng_btns.addWidget(self.btn_guia_siguiente_modal, 1)
         ng_btns.addWidget(self.btn_guia_autovolcar, 1)
         ng_lay.addLayout(ng_btns)
-        self.chk_autoguardar_modal = QCheckBox("Pulsar «Guardar y continuar» al terminar")
-        self.chk_autoguardar_modal.setChecked(True)
-        self.chk_autoguardar_modal.setStyleSheet("color:#1E3A8A; font-size:11px; border:none;")
-        self.chk_autoguardar_modal.hide()
-        ng_lay.addWidget(self.chk_autoguardar_modal)
         self.nav_guia_bar.hide()
         l_lay.addWidget(self.nav_guia_bar)
 
@@ -536,6 +533,7 @@ class SenecaAssistantDialog(QDialog):
 
     def _detener_poll_job(self) -> None:
         self._job_activo = False
+        self._poll_en_vuelo = False
         self._poll_ticks = 0
         if self._poll_timer.isActive():
             self._poll_timer.stop()
@@ -778,14 +776,11 @@ class SenecaAssistantDialog(QDialog):
             )
             self.btn_guia_autovolcar.show()
             self.btn_guia_autovolcar.setEnabled(not self._job_activo and bool(filas_ok))
-            self.chk_autoguardar_modal.show()
-            self.chk_autoguardar_modal.setEnabled(not self._job_activo)
             self.lbl_guia_alumno.setText(f"<b>Ficha abierta:</b> {alumno_ficha or 'Alumno actual'}")
             self.nav_guia_bar.show()
             return
         if modo != MODO_NAVEGACION_ALUMNO or not filas_ok:
             self.btn_guia_autovolcar.hide()
-            self.chk_autoguardar_modal.hide()
             self.nav_guia_bar.hide()
             return
         if self._alumno_guia_idx >= len(filas_ok):
@@ -805,7 +800,6 @@ class SenecaAssistantDialog(QDialog):
         self.btn_guia_abrir.setEnabled(not self._job_activo)
         self.btn_guia_siguiente_modal.hide()
         self.btn_guia_autovolcar.hide()
-        self.chk_autoguardar_modal.hide()
         self.lbl_guia_alumno.setText(
             f"<b>Modo ficha · {self._alumno_guia_idx + 1}/{len(filas_ok)}:</b> "
             f"{fila.nombre_seneca} (Nota: <b>{nota_txt}</b>)"
@@ -888,7 +882,6 @@ class SenecaAssistantDialog(QDialog):
             return
         crit_sel = str(self.cmb_criterio.currentData() or "")
         col_idx = int(self.cmb_columna.currentData() or 0)
-        auto_guardar = bool(self.chk_autoguardar_modal.isChecked())
         js = seneca_assistant.generar_script_auto_modal(
             filas=self._filas_actuales,
             actividad_nombre=act.nombre,
@@ -896,7 +889,6 @@ class SenecaAssistantDialog(QDialog):
             criterios_actividad=self._criterios_act_actual,
             columna_indice=col_idx,
             mostrar_toast_en_pagina=True,
-            auto_guardar_modal=auto_guardar,
         )
         self.web_view.page().runJavaScript(js, self._on_js_volcado_inicio)
 
@@ -909,8 +901,9 @@ class SenecaAssistantDialog(QDialog):
 
     def _escanear_columnas_en_web(self) -> None:
         act = self._actividad_actual()
-        if not act or not self.web_view or self._job_activo:
+        if not act or not self.web_view or self._job_activo or self._scan_en_vuelo:
             return
+        self._scan_en_vuelo = True
         crit_sel = str(self.cmb_criterio.currentData() or "")
         js = seneca_assistant.generar_script_escaneo_columnas(
             filas=self._filas_actuales,
@@ -921,6 +914,7 @@ class SenecaAssistantDialog(QDialog):
         self.web_view.page().runJavaScript(js, self._on_js_scan_result)
 
     def _on_js_scan_result(self, raw_result: object) -> None:
+        self._scan_en_vuelo = False
         scan = seneca_assistant.parsear_escaneo_pantalla(raw_result)
         if scan is None:
             return
@@ -1092,8 +1086,10 @@ class SenecaAssistantDialog(QDialog):
         if not self._job_activo or not self.web_view:
             self._detener_poll_job()
             return
+        if self._poll_en_vuelo:
+            return
         self._poll_ticks += 1
-        if self._poll_ticks > 670:
+        if self._poll_ticks > 400:
             self._detener_poll_job()
             self._restaurar_botones_volcado()
             self._mostrar_resultado_volcado(
@@ -1103,10 +1099,12 @@ class SenecaAssistantDialog(QDialog):
                 )
             )
             return
+        self._poll_en_vuelo = True
         js_poll = seneca_assistant.generar_script_estado_volcado()
         self.web_view.page().runJavaScript(js_poll, self._on_js_poll_estado)
 
     def _on_js_poll_estado(self, raw_result: object) -> None:
+        self._poll_en_vuelo = False
         if not self._job_activo:
             return
         job = seneca_assistant.parsear_estado_job_volcado(raw_result)
@@ -1161,40 +1159,31 @@ class SenecaAssistantDialog(QDialog):
 
         if res.es_lote_fichas and res.ok:
             omit_txt = f" ({res.sin_nota_local} sin nota local)" if res.sin_nota_local > 0 else ""
-            if res.guardado_modal_pulsado and res.requiere_confirmacion_tick:
-                self.lbl_estado_volcado.setStyleSheet(
-                    "background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; padding:9px; border-radius:6px; font-weight:700;"
-                )
-                self.lbl_estado_volcado.setText(
-                    f"⚠️ {res.rellenados}/{res.filas_tabla_detectadas} fichas volcadas{omit_txt} y «Guardar y continuar» pulsado. "
-                    "IMPORTANTE: en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
-                )
-                self.on_toast("¡Pulsa el tick (✓) arriba a la derecha en Séneca para guardar!")
-                return
             if res.requiere_confirmacion_tick:
                 self.lbl_estado_volcado.setStyleSheet(
                     "background:#FEF3C7; color:#92400E; border:1px solid #F59E0B; padding:9px; border-radius:6px; font-weight:700;"
                 )
                 self.lbl_estado_volcado.setText(
                     f"⚠️ {res.rellenados}/{res.filas_tabla_detectadas} fichas volcadas{omit_txt}. "
-                    "Pulsa «Guardar y continuar» en esta ventana y después el tick (✓) arriba a la derecha o no se guardarán las notas."
+                    "IMPORTANTE: sal de la ficha y, en la pantalla de alumnos y actividades, pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas."
                 )
+                self.on_toast("¡Sal de la ficha y pulsa el tick (✓) arriba a la derecha en Séneca para guardar!")
                 return
             self.lbl_estado_volcado.setStyleSheet(
                 "background:#D1FAE5; color:#065F46; padding:8px; border-radius:6px; font-weight:600;"
             )
             self.lbl_estado_volcado.setText(
                 f"✅ {res.rellenados}/{res.filas_tabla_detectadas} fichas rellenadas{omit_txt}. "
-                "Revisa, pulsa «Guardar y continuar» y luego el tick (✓) arriba a la derecha."
+                "Sal de la ficha y pulsa el tick (✓) arriba a la derecha para guardar."
             )
             return
 
         if res.modo_pantalla == MODO_FICHA_ALUMNO and res.ok:
             self.lbl_estado_volcado.setStyleSheet("background:#D1FAE5; color:#065F46; padding:8px; border-radius:6px; font-weight:600;")
             accion_ficha = (
-                "Pulsa 'Siguiente ▶ y volcar', '⚡ Auto-volcar todos' o «Guardar y continuar»."
+                "Pulsa 'Siguiente ▶ y volcar' o '⚡ Auto-volcar todos'."
                 if res.puede_avanzar_en_ficha
-                else "Pulsa «Guardar y continuar» y luego el tick (✓) arriba a la derecha."
+                else "Sal de la ficha y pulsa el tick (✓) arriba a la derecha en Séneca para guardar."
             )
             self.lbl_estado_volcado.setText(
                 f"✅ Ficha de {res.alumno_detectado_en_ficha or 'alumno'} rellenada ({res.nota_en_ficha or ''}). {accion_ficha}"

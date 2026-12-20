@@ -362,31 +362,36 @@ class SenecaWebAssistantHelperTest {
     @Test
     fun autoVolcarGuardarYContinuarYAvisoTick() {
         val engine = SenecaWebAssistantHelper.buildCoreEngineJs()
-        assertTrue(engine.contains("findModalSaveAndContinueButton"))
-        assertTrue(engine.contains("guardar y continuar"))
+        assertFalse(engine.contains("findModalSaveAndContinueButton"))
+        assertFalse(engine.contains("saveModalAndFinish"))
+        assertFalse(engine.contains("guardar y continuar"))
+        assertFalse(engine.contains("autoGuardarModal"))
+        assertTrue(engine.contains("isVisibleFast"))
+        assertTrue(engine.contains("prepareStudentsCache"))
+        assertTrue(engine.contains("readActiveModalStudentFast"))
         assertTrue(engine.contains("guardadoModalPulsado"))
         assertTrue(engine.contains("requiereConfirmacionTick"))
         assertTrue(engine.contains("tick (✓)"))
+        assertTrue(engine.contains("8000"))
 
         val jsAuto = SenecaWebAssistantHelper.generarScriptAutoModal(
             filas = emptyList(),
             actividadNombre = "Actividad 1",
             criterioSeleccionado = "1.4.a",
-            criteriosActividad = listOf("1.4.a"),
-            autoGuardarModal = true
+            criteriosActividad = listOf("1.4.a")
         )
         assertTrue(jsAuto.contains("AUTO_FILL_MODAL"))
-        assertTrue(jsAuto.contains("\"autoGuardarModal\":true"))
+        assertFalse(jsAuto.contains("autoGuardarModal"))
 
         val raw = """
-            {"done":true,"processed":3,"total":3,"rellenados":2,"progressText":"Completado","result":{"ok":true,"totalConNota":2,"rellenados":2,"sinNotaLocal":1,"noEncontrados":[],"multiplesColumnas":false,"maxColumnasDetectadas":0,"filasTablaDetectadas":3,"celdasActivadas":0,"modoPantalla":"MULTI_ALUMNO","esLoteFichas":true,"guardadoModalPulsado":true,"requiereConfirmacionTick":true}}
+            {"done":true,"processed":3,"total":3,"rellenados":2,"progressText":"Completado","result":{"ok":true,"totalConNota":2,"rellenados":2,"sinNotaLocal":1,"noEncontrados":[],"multiplesColumnas":false,"maxColumnasDetectadas":0,"filasTablaDetectadas":3,"celdasActivadas":0,"modoPantalla":"FICHA_ALUMNO","esLoteFichas":true,"guardadoModalPulsado":false,"requiereConfirmacionTick":true}}
         """.trimIndent()
         val job = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
         assertNotNull(job)
         val res = job!!.result
         assertNotNull(res)
         assertTrue(res!!.esLoteFichas)
-        assertTrue(res.guardadoModalPulsado)
+        assertFalse(res.guardadoModalPulsado)
         assertTrue(res.requiereConfirmacionTick)
         assertEquals(1, res.sinNotaLocal)
     }
