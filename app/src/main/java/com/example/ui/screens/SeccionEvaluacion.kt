@@ -73,6 +73,7 @@ import com.example.data.model.ActividadEvaluacion
 import com.example.data.model.Alumno
 import com.example.data.model.CriterioEvaluacion
 import com.example.data.model.NotaEvaluacion
+import com.example.util.EvaluacionPdfExporter
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -979,18 +980,9 @@ private fun TablaGlobalMatriz(
                 else -> al.nombreCompleto
             }
 
-            // Cálculo directo de la media de cada criterio evaluado
-            val mediasPorCrit = mutableMapOf<String, Double>()
-            criterios.forEach { c ->
-                val notasHist = notas.filter { n ->
-                    n.alumnoNombre.equals(al.nombreCompleto, ignoreCase = true) && n.criterioCodigo == c.codigo && n.valor != null
-                }
-                if (notasHist.isNotEmpty()) {
-                    mediasPorCrit[c.codigo] = notasHist.mapNotNull { it.valor }.average()
-                }
-            }
-            // Media global de todos los criterios evaluados
-            val mediaGlobal = if (mediasPorCrit.isNotEmpty()) mediasPorCrit.values.average() else null
+            // Media por criterio (filtrada por área) y media final agrupada por competencia específica
+            val mediasPorCrit = EvaluacionPdfExporter.calcularMediasCriteriosAlumno(al, criterios, notas)
+            val mediaGlobal = EvaluacionPdfExporter.calcularMediaGlobalPorCompetencias(criterios, mediasPorCrit)
 
             Row(
                 modifier = Modifier

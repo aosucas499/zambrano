@@ -15,7 +15,7 @@ if str(LINUX_ROOT) not in sys.path:
 
 from cuaderno_zambrano import backup_manager, csv_parser, exporters, seneca_assistant, seneca_bridge, seneca_csv_importer
 from cuaderno_zambrano.database import DatabaseManager
-from cuaderno_zambrano.models import ActividadEvaluacion, Alumno
+from cuaderno_zambrano.models import ActividadEvaluacion, Alumno, CriterioEvaluacion, NotaEvaluacion
 from cuaderno_zambrano.seneca_assistant import FormatoNotaSeneca
 from cuaderno_zambrano.seneca_bridge import SenecaBridgeServer
 
@@ -234,6 +234,45 @@ class CoreTests(unittest.TestCase):
         self.assertIn("Lectura Exprés", tsv)
         self.assertIn("8.0 · 6.0", tsv)
         self.assertTrue(csv_txt.startswith("\uFEFF"))
+
+    def test_media_global_por_competencias_y_aislamiento_area(self) -> None:
+        al = Alumno(
+            id=99,
+            nombreCompleto="López Ruiz, Ana",
+            primerApellido="López",
+            segundoApellido="Ruiz",
+            nombre="Ana",
+            unidad="5ºA",
+            unidadNormalizada="5A",
+        )
+        criterios_ing = [
+            CriterioEvaluacion(area="Inglés", curso="5º", ceNumero="1", codigo="1.1.a", competencia="1"),
+            CriterioEvaluacion(area="Inglés", curso="5º", ceNumero="2", codigo="2.1.a", competencia=""),
+            CriterioEvaluacion(area="Inglés", curso="5º", ceNumero="", codigo="2.2.a", competencia=""),
+            CriterioEvaluacion(area="Inglés", curso="5º", ceNumero="2", codigo="2.3.a", competencia="2"),
+            # Competencia 3 sin notas: no debe contar en el denominador
+            CriterioEvaluacion(area="Inglés", curso="5º", ceNumero="3", codigo="3.1.a", competencia="3"),
+        ]
+        notas = [
+            # CE 1 -> 1.1.a tiene dos notas (8 y 10 -> media 9.0)
+            NotaEvaluacion(alumnoNombre=al.nombreCompleto, actividadId=1, area="Inglés", curso="5º", grupo="5ºA", unidadSda="SA1", criterioCodigo="1.1.a", valor=8.0),
+            NotaEvaluacion(alumnoNombre=al.nombreCompleto, actividadId=2, area="Inglés", curso="5º", grupo="5ºA", unidadSda="SA2", criterioCodigo="1.1.a", valor=10.0),
+            # Nota de OTRA área con el mismo código 1.1.a: debe ignorarse
+            NotaEvaluacion(alumnoNombre=al.nombreCompleto, actividadId=3, area="Matemáticas", curso="5º", grupo="5ºA", unidadSda="SA1", criterioCodigo="1.1.a", valor=1.0),
+            # CE 2 -> tres criterios de 3.0 -> media CE2 = 3.0
+            NotaEvaluacion(alumnoNombre=al.nombreCompleto, actividadId=1, area="Inglés", curso="5º", grupo="5ºA", unidadSda="SA1", criterioCodigo="2.1.a", valor=3.0),
+            NotaEvaluacion(alumnoNombre=al.nombreCompleto, actividadId=1, area="Inglés", curso="5º", grupo="5ºA", unidadSda="SA1", criterioCodigo="2.2.a", valor=3.0),
+            NotaEvaluacion(alumnoNombre=al.nombreCompleto, actividadId=1, area="Inglés", curso="5º", grupo="5ºA", unidadSda="SA1", criterioCodigo="2.3.a", valor=3.0),
+        ]
+        filas = self.db.calcular_filas_globales([al], criterios_ing, notas)
+        fila = filas[0]
+        # CE1 = 9.0, CE2 = 3.0 -> media global = (9 + 3) / 2 = 6.0 (NO (9+3+3+3)/4 = 4.5)
+        self.assertAlmostEqual(fila.mediasCriterios["1.1.a"], 9.0)
+        self.assertAlmostEqual(fila.mediaGlobal or 0.0, 6.0)
+
+        # Sin notas -> None
+        filas_vacio = self.db.calcular_filas_globales([al], criterios_ing, [])
+        self.assertIsNone(filas_vacio[0].mediaGlobal)
 
     def test_sincronizacion_diario_y_whatsapp(self) -> None:
         self.db.inicializar_si_vacio()

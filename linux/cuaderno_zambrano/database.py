@@ -972,6 +972,21 @@ class DatabaseManager:
                     (alumno_nombre, actividad.id, actividad.area, actividad.curso, actividad.grupo, actividad.unidadSda, criterio, valor),
                 )
 
+    @staticmethod
+    def _clave_competencia(criterio: CriterioEvaluacion) -> str:
+        comp = (criterio.competencia or "").strip()
+        if comp:
+            return comp
+        ce = (criterio.ceNumero or "").strip()
+        if ce:
+            return ce
+        cod = (criterio.codigo or "").strip()
+        if "." in cod:
+            pref = cod.split(".", 1)[0].strip()
+            if pref:
+                return pref
+        return cod
+
     def calcular_filas_globales(
         self, alumnos: list[Alumno], criterios: list[CriterioEvaluacion], notas: list[NotaEvaluacion]
     ) -> list[FilaAlumnoGlobal]:
@@ -979,15 +994,27 @@ class DatabaseManager:
         for al in alumnos:
             al_low = al.nombreCompleto.lower()
             medias_crit: dict[str, float] = {}
+            grupos_comp: dict[str, list[float]] = {}
             for c in criterios:
+                c_area_low = (c.area or "").strip().lower()
                 vals = [
                     float(n.valor)
                     for n in notas
-                    if n.alumnoNombre.lower() == al_low and n.criterioCodigo == c.codigo and n.valor is not None
+                    if n.alumnoNombre.lower() == al_low
+                    and n.criterioCodigo == c.codigo
+                    and n.valor is not None
+                    and (not c_area_low or not (n.area or "").strip() or (n.area or "").strip().lower() == c_area_low)
                 ]
                 if vals:
-                    medias_crit[c.codigo] = sum(vals) / len(vals)
-            media_global = (sum(medias_crit.values()) / len(medias_crit)) if medias_crit else None
+                    media_c = sum(vals) / len(vals)
+                    medias_crit[c.codigo] = media_c
+                    clave_comp = self._clave_competencia(c)
+                    grupos_comp.setdefault(clave_comp, []).append(media_c)
+            if grupos_comp:
+                medias_comp = [sum(vs) / len(vs) for vs in grupos_comp.values() if vs]
+                media_global = (sum(medias_comp) / len(medias_comp)) if medias_comp else None
+            else:
+                media_global = None
             filas.append(FilaAlumnoGlobal(alumno=al, mediasCriterios=medias_crit, mediaGlobal=media_global))
         return filas
 

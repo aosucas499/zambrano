@@ -31,6 +31,58 @@ object EvaluacionPdfExporter {
         val mediaGlobal: Double?
     )
 
+    fun claveCompetencia(criterio: CriterioEvaluacion): String {
+        val comp = criterio.competencia.trim()
+        if (comp.isNotEmpty()) return comp
+        val ce = criterio.ceNumero.trim()
+        if (ce.isNotEmpty()) return ce
+        val cod = criterio.codigo.trim()
+        val dotIdx = cod.indexOf('.')
+        if (dotIdx > 0) {
+            val pref = cod.substring(0, dotIdx).trim()
+            if (pref.isNotEmpty()) return pref
+        }
+        return cod
+    }
+
+    fun calcularMediasCriteriosAlumno(
+        alumno: Alumno,
+        criterios: List<CriterioEvaluacion>,
+        todasLasNotas: List<NotaEvaluacion>
+    ): LinkedHashMap<String, Double> {
+        val mediasPorCrit = linkedMapOf<String, Double>()
+        criterios.forEach { c ->
+            val cArea = c.area.trim()
+            val notasHist = todasLasNotas.filter { n ->
+                val nArea = n.area.trim()
+                n.alumnoNombre.equals(alumno.nombreCompleto, ignoreCase = true) &&
+                    n.criterioCodigo == c.codigo &&
+                    n.valor != null &&
+                    (cArea.isEmpty() || nArea.isEmpty() || nArea.equals(cArea, ignoreCase = true))
+            }
+            if (notasHist.isNotEmpty()) {
+                mediasPorCrit[c.codigo] = notasHist.mapNotNull { it.valor }.average()
+            }
+        }
+        return mediasPorCrit
+    }
+
+    fun calcularMediaGlobalPorCompetencias(
+        criterios: List<CriterioEvaluacion>,
+        mediasPorCrit: Map<String, Double>
+    ): Double? {
+        if (mediasPorCrit.isEmpty()) return null
+        val gruposComp = linkedMapOf<String, MutableList<Double>>()
+        criterios.forEach { c ->
+            val mediaC = mediasPorCrit[c.codigo] ?: return@forEach
+            val claveComp = claveCompetencia(c)
+            gruposComp.getOrPut(claveComp) { mutableListOf() }.add(mediaC)
+        }
+        if (gruposComp.isEmpty()) return null
+        val mediasComp = gruposComp.values.filter { it.isNotEmpty() }.map { it.average() }
+        return if (mediasComp.isNotEmpty()) mediasComp.average() else null
+    }
+
     fun calcularFilasGlobales(
         alumnos: List<Alumno>,
         criterios: List<CriterioEvaluacion>,
@@ -42,18 +94,8 @@ object EvaluacionPdfExporter {
                 .thenBy { it.nombre.lowercase() }
         )
         return alumnosOrdenados.map { al ->
-            val mediasPorCrit = linkedMapOf<String, Double>()
-            criterios.forEach { c ->
-                val notasHist = todasLasNotas.filter { n ->
-                    n.alumnoNombre.equals(al.nombreCompleto, ignoreCase = true) &&
-                        n.criterioCodigo == c.codigo &&
-                        n.valor != null
-                }
-                if (notasHist.isNotEmpty()) {
-                    mediasPorCrit[c.codigo] = notasHist.mapNotNull { it.valor }.average()
-                }
-            }
-            val mediaGlobal = if (mediasPorCrit.isNotEmpty()) mediasPorCrit.values.average() else null
+            val mediasPorCrit = calcularMediasCriteriosAlumno(al, criterios, todasLasNotas)
+            val mediaGlobal = calcularMediaGlobalPorCompetencias(criterios, mediasPorCrit)
             FilaAlumnoGlobal(
                 alumno = al,
                 mediasCriterios = mediasPorCrit,
