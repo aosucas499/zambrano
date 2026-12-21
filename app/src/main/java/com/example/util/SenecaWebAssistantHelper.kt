@@ -375,8 +375,28 @@ object SenecaWebAssistantHelper {
             (function(){
               try {
                 window.__CZ_SENECA_CANCEL__ = true;
-                if (window.__CZ_SENECA_JOB__ && !window.__CZ_SENECA_JOB__.done) {
-                  window.__CZ_SENECA_JOB__.progressText = 'Cancelando volcado...';
+                var j = window.__CZ_SENECA_JOB__;
+                if (j && !j.done) {
+                  j.done = true;
+                  j.progressText = 'Cancelado';
+                  var rel = Number(j.rellenados || 0);
+                  j.result = j.result || {
+                    ok: rel > 0,
+                    totalConNota: Math.max(rel, Number(j.total || 0)),
+                    rellenados: rel,
+                    sinNotaLocal: 0,
+                    noEncontrados: [],
+                    multiplesColumnas: false,
+                    maxColumnasDetectadas: 0,
+                    filasTablaDetectadas: Number(j.processed || 0),
+                    celdasActivadas: Number(j.celdasActivadas || 0),
+                    modoPantalla: 'NO_DETECTADO',
+                    esLoteFichas: true,
+                    guardadoModalPulsado: false,
+                    salirModalPulsado: false,
+                    requiereConfirmacionTick: rel > 0,
+                    mensajeError: rel > 0 ? null : 'Auto-volcado cancelado por el usuario.'
+                  };
                 }
                 return 'ok';
               } catch(e) {
@@ -2445,7 +2465,15 @@ object SenecaWebAssistantHelper {
         var lastModalEl = scan._activeModalEl || null;
 
         function finishAuto(extraErr, lastScan, savedClicked, exitClicked) {
-          var curScan = lastScan || scanSenecaScreen(CFG);
+          if (state.done) return;
+          var curScan = lastScan || null;
+          if (!curScan) {
+            try {
+              curScan = scanSenecaScreen(CFG);
+            } catch (eScan) {
+              curScan = { modoPantalla: 'NO_DETECTADO', columnas: scan.columnas || [], puedeAvanzarEnFicha: false };
+            }
+          }
           var finalErr = (state.rellenados === 0)
             ? (extraErr || lastErrorMsg || 'No se pudo rellenar ninguna nota en las fichas recorridas.')
             : null;
@@ -2453,15 +2481,17 @@ object SenecaWebAssistantHelper {
           var guardPulsado = Boolean(savedClicked);
           var salirPulsado = Boolean(exitClicked);
           if (CFG.mostrarToastEnPagina && tickWarn) {
-            var msgToast;
-            if (guardPulsado && salirPulsado) {
-              msgToast = 'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). Se pulsó «Guardar y continuar» y «Salir» en el último alumno. IMPORTANTE: pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas.';
-            } else if (guardPulsado) {
-              msgToast = 'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s) y «Guardar y continuar» pulsado en el último alumno. IMPORTANTE: sal de la ficha si sigue abierta y pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas.';
-            } else {
-              msgToast = 'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). IMPORTANTE: pulsa «Guardar y continuar» y «Salir» en el último alumno, y después el tick (✓) arriba a la derecha o no se guardarán las notas.';
-            }
-            showPageToast(msgToast, true);
+            try {
+              var msgToast;
+              if (guardPulsado && salirPulsado) {
+                msgToast = 'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). Se pulsó «Guardar y continuar» y «Salir» en el último alumno. IMPORTANTE: pulsa el botón del tick (✓) arriba a la derecha en la pantalla de alumnos y actividades o no se guardarán las notas.';
+              } else if (guardPulsado) {
+                msgToast = 'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s) y «Guardar y continuar» pulsado en el último alumno. IMPORTANTE: sal de la ficha si sigue abierta y pulsa el botón del tick (✓) arriba a la derecha o no se guardarán las notas.';
+              } else {
+                msgToast = 'Cuaderno de Zambrano: ' + state.rellenados + ' ficha(s) rellenada(s). IMPORTANTE: pulsa «Guardar y continuar» y «Salir» en el último alumno, y después el tick (✓) arriba a la derecha o no se guardarán las notas.';
+              }
+              showPageToast(msgToast, true);
+            } catch (eToast) {}
           }
           state.done = true;
           state.progressText = 'Completado';
@@ -2475,37 +2505,40 @@ object SenecaWebAssistantHelper {
             maxColumnasDetectadas: 0,
             filasTablaDetectadas: state.processed,
             celdasActivadas: 0,
-            modoPantalla: curScan.modoPantalla || 'NO_DETECTADO',
-            alumnoDetectadoEnFicha: curScan.modoPantalla === 'FICHA_ALUMNO'
+            modoPantalla: (curScan && curScan.modoPantalla) || 'NO_DETECTADO',
+            alumnoDetectadoEnFicha: curScan && curScan.modoPantalla === 'FICHA_ALUMNO'
               ? (curScan.alumnoDetectadoEnFicha || lastStudentName || null)
               : null,
             notaEnFicha: state.rellenados + '/' + state.processed + ' fichas',
-            puedeAvanzarEnFicha: Boolean(curScan.puedeAvanzarEnFicha),
+            puedeAvanzarEnFicha: Boolean(curScan && curScan.puedeAvanzarEnFicha),
             esLoteFichas: true,
             guardadoModalPulsado: guardPulsado,
             salirModalPulsado: salirPulsado,
             requiereConfirmacionTick: tickWarn,
-            columnasDetectadas: curScan.columnas || scan.columnas || [],
+            columnasDetectadas: (curScan && curScan.columnas) || scan.columnas || [],
             mensajeError: finalErr
           };
         }
 
         function findActiveDialogScope(sRef) {
-          var scope = (sRef && sRef._activeModalEl) || lastModalEl;
-          if (scope && scope.isConnected !== false && isVisibleFast(scope)) {
-            return scope;
-          }
-          var collectedEnd = (sRef && sRef._collected) || collectRoots(false);
-          for (var ri = 0; ri < collectedEnd.roots.length; ri++) {
-            var dlg = collectedEnd.roots[ri].querySelector
-              ? collectedEnd.roots[ri].querySelector('[id^="popup-dinamico-"], .modal.show, .modal.in, .ui-dialog, [role="dialog"]')
-              : null;
-            if (dlg && isVisibleFast(dlg)) return dlg;
-          }
+          try {
+            var scope = (sRef && sRef._activeModalEl) || lastModalEl;
+            if (scope && scope.isConnected !== false && isVisibleFast(scope)) {
+              return scope;
+            }
+            var collectedEnd = (sRef && sRef._collected) || collectRoots(false);
+            for (var ri = 0; ri < collectedEnd.roots.length; ri++) {
+              var dlg = collectedEnd.roots[ri].querySelector
+                ? collectedEnd.roots[ri].querySelector('[id^="popup-dinamico-"], .modal.show, .modal.in, .ui-dialog, [role="dialog"]')
+                : null;
+              if (dlg && isVisibleFast(dlg)) return dlg;
+            }
+          } catch (eDlg) {}
           return null;
         }
 
         function saveLastAndExitThenFinish(sAtEnd) {
+          if (state.done || window.__CZ_SENECA_JOB__ !== state) return;
           if (window.__CZ_SENECA_CANCEL__) {
             finishAuto('Auto-volcado cancelado por el usuario.', sAtEnd, false, false);
             return;
@@ -2514,42 +2547,61 @@ object SenecaWebAssistantHelper {
             finishAuto(null, sAtEnd, false, false);
             return;
           }
-          var modalScope = findActiveDialogScope(sAtEnd);
-          var saveBtn = modalScope ? findModalSaveAndContinueButton(modalScope) : null;
-          if (!saveBtn) {
+          try {
+            var modalScope = findActiveDialogScope(sAtEnd);
+            var saveBtn = modalScope ? findModalSaveAndContinueButton(modalScope) : null;
+            if (!saveBtn) {
+              finishAuto(null, sAtEnd, false, false);
+              return;
+            }
+            state.progressText = 'Guardando último alumno («Guardar y continuar»)...';
+            dispatchClickSequence(saveBtn, false);
+          } catch (eSave) {
             finishAuto(null, sAtEnd, false, false);
             return;
           }
-          state.progressText = 'Guardando último alumno («Guardar y continuar»)...';
-          dispatchClickSequence(saveBtn, false);
           setTimeout(function() {
-            if (window.__CZ_SENECA_JOB__ !== state) return;
+            if (state.done || window.__CZ_SENECA_JOB__ !== state) return;
             if (window.__CZ_SENECA_CANCEL__) {
               finishAuto('Auto-volcado cancelado por el usuario.', null, true, false);
               return;
             }
-            var scopeAfter = findActiveDialogScope(null);
-            if (!scopeAfter) {
-              var sClosed = scanSenecaScreen(CFG);
-              finishAuto(null, sClosed, true, false);
+            try {
+              var scopeAfter = findActiveDialogScope(null);
+              if (!scopeAfter) {
+                finishAuto(null, { modoPantalla: 'NAVEGACION_POR_ALUMNO', columnas: scan.columnas || [], puedeAvanzarEnFicha: false }, true, false);
+                return;
+              }
+              var exitBtn = findModalExitButton(scopeAfter);
+              if (!exitBtn) {
+                finishAuto(null, null, true, false);
+                return;
+              }
+              state.progressText = 'Cerrando ficha («Salir»)...';
+              dispatchClickSequence(exitBtn, false);
+            } catch (eExit) {
+              finishAuto(null, null, true, false);
               return;
             }
-            var exitBtn = findModalExitButton(scopeAfter);
-            if (!exitBtn) {
-              var sOpen = scanSenecaScreen(CFG);
-              finishAuto(null, sOpen, true, false);
-              return;
-            }
-            state.progressText = 'Cerrando ficha («Salir»)...';
-            dispatchClickSequence(exitBtn, false);
             var closeElapsed = 0;
             function pollModalExit() {
-              if (window.__CZ_SENECA_JOB__ !== state) return;
-              closeElapsed += 250;
-              var stillOpen = findActiveDialogScope(null);
-              if (!stillOpen || closeElapsed >= 2500) {
-                var sAfterExit = scanSenecaScreen(CFG);
-                finishAuto(null, sAfterExit, true, true);
+              if (state.done || window.__CZ_SENECA_JOB__ !== state) return;
+              if (window.__CZ_SENECA_CANCEL__) {
+                finishAuto('Auto-volcado cancelado por el usuario.', null, true, true);
+                return;
+              }
+              try {
+                closeElapsed += 250;
+                var stillOpen = findActiveDialogScope(null);
+                if (!stillOpen || closeElapsed >= 1500) {
+                  var fallbackAfterExit = !stillOpen
+                    ? { modoPantalla: 'NAVEGACION_POR_ALUMNO', columnas: scan.columnas || [], puedeAvanzarEnFicha: false }
+                    : null;
+                  finishAuto(null, fallbackAfterExit, true, true);
+                  return;
+                }
+              } catch (ePoll) {
+                finishAuto(null, { modoPantalla: 'NAVEGACION_POR_ALUMNO', columnas: scan.columnas || [], puedeAvanzarEnFicha: false }, true, true);
                 return;
               }
               setTimeout(pollModalExit, 250);
@@ -2559,7 +2611,7 @@ object SenecaWebAssistantHelper {
         }
 
         function stepAutoModal(preScanned) {
-          if (window.__CZ_SENECA_JOB__ !== state) return;
+          if (state.done || window.__CZ_SENECA_JOB__ !== state) return;
           if (window.__CZ_SENECA_CANCEL__) {
             finishAuto('Auto-volcado cancelado por el usuario.', preScanned || null, false, false);
             return;

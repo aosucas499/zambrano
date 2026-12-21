@@ -222,6 +222,7 @@ class SenecaAssistantDialog(QDialog):
         self._poll_en_vuelo = False
         self._scan_en_vuelo = False
         self._poll_ticks = 0
+        self._poll_null_ticks = 0
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(450)
         self._poll_timer.timeout.connect(self._poll_estado_volcado)
@@ -629,6 +630,7 @@ class SenecaAssistantDialog(QDialog):
         self._job_activo = False
         self._poll_en_vuelo = False
         self._poll_ticks = 0
+        self._poll_null_ticks = 0
         if self._poll_timer.isActive():
             self._poll_timer.stop()
 
@@ -985,11 +987,16 @@ class SenecaAssistantDialog(QDialog):
         self.web_view.page().runJavaScript(js, self._on_js_volcado_inicio)
 
     def _cancelar_volcado(self) -> None:
-        if not self.web_view:
-            return
-        self.web_view.page().runJavaScript(seneca_assistant.generar_script_cancelar_volcado())
+        if self.web_view:
+            try:
+                self.web_view.page().runJavaScript(seneca_assistant.generar_script_cancelar_volcado())
+            except Exception:
+                pass
+        self._detener_poll_job()
+        self._restaurar_botones_volcado()
         self.lbl_estado_volcado.show()
-        self.lbl_estado_volcado.setText("Cancelando volcado...")
+        self.lbl_estado_volcado.setStyleSheet("background:#FEF3C7; color:#92400E; padding:8px; border-radius:6px;")
+        self.lbl_estado_volcado.setText("Volcado cancelado. Ya puedes volver a volcar.")
 
     def _escanear_columnas_en_web(self) -> None:
         act = self._actividad_actual()
@@ -1160,6 +1167,7 @@ class SenecaAssistantDialog(QDialog):
         if job is not None and not job.done:
             self._job_activo = True
             self._poll_ticks = 0
+            self._poll_null_ticks = 0
             self.btn_volcar.hide()
             self.btn_cancelar_volcado.show()
             self.btn_diagnostico.setEnabled(False)
@@ -1201,7 +1209,17 @@ class SenecaAssistantDialog(QDialog):
             return
         job = seneca_assistant.parsear_estado_job_volcado(raw_result)
         if job is None:
+            self._poll_null_ticks += 1
+            if self._poll_null_ticks >= 12:
+                self._detener_poll_job()
+                self._restaurar_botones_volcado()
+                self.lbl_estado_volcado.show()
+                self.lbl_estado_volcado.setStyleSheet("background:#FEF3C7; color:#92400E; padding:8px; border-radius:6px;")
+                self.lbl_estado_volcado.setText(
+                    "La pantalla de Séneca se recargó o cerró. Revisa las notas, pulsa el tick (✓) si procede y ya puedes volver a volcar."
+                )
             return
+        self._poll_null_ticks = 0
         if job.progress_text:
             self.lbl_estado_volcado.setText(job.progress_text)
         if job.done:

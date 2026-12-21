@@ -292,6 +292,7 @@ fun SenecaWebAssistantDialog(
             return@LaunchedEffect
         }
         val startMs = System.currentTimeMillis()
+        var nullPolls = 0
         while (jobVolcadoActivo) {
             delay(450)
             if (!jobVolcadoActivo) break
@@ -311,7 +312,16 @@ fun SenecaWebAssistantDialog(
             }
             if (!jobVolcadoActivo) break
             val state = SenecaWebAssistantHelper.parsearEstadoJobVolcado(raw)
-            if (state != null) {
+            if (state == null) {
+                nullPolls++
+                if (nullPolls >= 12) {
+                    jobVolcadoActivo = false
+                    progresoVolcadoTexto = ""
+                    onMensaje("La pantalla de Séneca se recargó o cerró. Revisa las notas y pulsa el tick (✓) si procede.")
+                    break
+                }
+            } else {
+                nullPolls = 0
                 if (state.progressText.isNotBlank()) {
                     progresoVolcadoTexto = state.progressText
                 }
@@ -1570,10 +1580,10 @@ fun SenecaWebAssistantDialog(
                     if (jobVolcadoActivo) {
                         Button(
                             onClick = {
-                                webViewRef?.evaluateJavascript(SenecaWebAssistantHelper.generarScriptCancelarVolcado()) { _ ->
-                                    jobVolcadoActivo = false
-                                    progresoVolcadoTexto = ""
-                                }
+                                webViewRef?.evaluateJavascript(SenecaWebAssistantHelper.generarScriptCancelarVolcado(), null)
+                                jobVolcadoActivo = false
+                                progresoVolcadoTexto = ""
+                                onMensaje("Volcado cancelado. Ya puedes volver a volcar.")
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             modifier = Modifier
